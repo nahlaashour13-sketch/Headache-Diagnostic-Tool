@@ -1,0 +1,9 @@
+{
+  "name": "Headache Diagnostic Assistant",
+  "description": "A comprehensive questionnaire to help identify headache patterns, focusing on menstrual migraine, based on ICHD-3 criteria. Results are analyzed by AI to provide insights and a preliminary assessment.",
+  "requestFramePermissions": [],
+  "prompt": "",
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

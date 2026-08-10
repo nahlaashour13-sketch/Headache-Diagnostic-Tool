@@ -15,9 +15,21 @@ const ALLOWED_MAPPED_ANSWER_KEYS: Record<string, { diagnosisId: string; criterio
   'lifetime_headache_attacks': { diagnosisId: '1.1', criterionId: '1.1_criterion_A' },
   'duration': { diagnosisId: '1.1', criterionId: '1.1_criterion_B' },
   'aggravation_activity': { diagnosisId: '1.1', criterionId: '1.1_criterion_C' },
+  'location': { diagnosisId: '1.1', criterionId: '1.1_criterion_C' },
+  'quality': { diagnosisId: '1.1', criterionId: '1.1_criterion_C' },
+  'severity_vas': { diagnosisId: '1.1', criterionId: '1.1_criterion_C' },
+  'nausea_vomiting': { diagnosisId: '1.1', criterionId: '1.1_criterion_D' },
+  'photophobia_phonophobia': { diagnosisId: '1.1', criterionId: '1.1_criterion_D' },
   'lifetime_aura_attacks': { diagnosisId: '1.2', criterionId: '1.2_criterion_A' },
+  'aura_visual': { diagnosisId: '1.2', criterionId: '1.2_criterion_B' },
+  'aura_sensory': { diagnosisId: '1.2', criterionId: '1.2_criterion_B' },
+  'aura_speech': { diagnosisId: '1.2', criterionId: '1.2_criterion_B' },
+  'aura_motor': { diagnosisId: '1.2', criterionId: '1.2_criterion_B' },
   'aura_duration': { diagnosisId: '1.2', criterionId: '1.2_criterion_C' },
   'aura_headache_timing': { diagnosisId: '1.2', criterionId: '1.2_criterion_C' },
+  'headache_frequency': { diagnosisId: '1.3', criterionId: '1.3_criterion_A' },
+  'medication_overuse_freq': { diagnosisId: '8.2', criterionId: '8.2_criterion_B' },
+  'medication_overuse_rebound': { diagnosisId: '8.2', criterionId: '8.2_criterion_C' },
 };
 
 const ALL_CRITERIA_IDS = new Set(
@@ -154,8 +166,8 @@ function validateQuestion(
   if (!q.question.en || typeof q.question.en !== 'string' || q.question.en.trim() === '') return false;
   if (!q.question.ar || typeof q.question.ar !== 'string' || q.question.ar.trim() === '') return false;
 
-  // C) Has valid answerType
-  const validAnswerTypes = ['single-choice', 'single_choice', 'multiple-choice', 'multiple_choice', 'yes-no', 'yes_no', 'number', 'text', 'textarea'];
+  // C) Has valid structured answerType (free text and unmapped inputs strictly prohibited)
+  const validAnswerTypes = ['single-choice', 'single_choice', 'multiple-choice', 'multiple_choice', 'yes-no', 'yes_no'];
   if (!q.answerType || !validAnswerTypes.includes(String(q.answerType))) return false;
 
   // D) Has valid options when answerType requires options
@@ -167,6 +179,15 @@ function validateQuestion(
       if (!opt.label || typeof opt.label !== 'object') return false;
       if (!opt.label.en || typeof opt.label.en !== 'string' || opt.label.en.trim() === '') return false;
       if (!opt.label.ar || typeof opt.label.ar !== 'string' || opt.label.ar.trim() === '') return false;
+    }
+
+    // Ensure options array includes an explicit 'unknown' option for uncertainty representation
+    const hasUnknown = q.options.some((opt: any) => String(opt.value).toLowerCase() === 'unknown');
+    if (!hasUnknown) {
+      q.options.push({
+        label: { en: "I don't know / Not sure", ar: "لا أعلم / غير متأكد" },
+        value: "unknown"
+      });
     }
   }
 
@@ -231,7 +252,8 @@ function getFallbackQuestion(candidateSummaries: any[], alreadyAsked: string[]):
           answerType: 'single-choice',
           options: [
             { label: { en: '5 or more attacks', ar: '٥ نوبات أو أكثر' }, value: '>=5' },
-            { label: { en: 'Fewer than 5 attacks (1 to 4)', ar: 'أقل من ٥ نوبات (١ إلى ٤)' }, value: '<5' }
+            { label: { en: 'Fewer than 5 attacks (1 to 4)', ar: 'أقل من ٥ نوبات (١ إلى ٤)' }, value: '<5' },
+            { label: { en: "I don't know / Not sure", ar: "لا أعلم / غير متأكد" }, value: 'unknown' }
           ],
           targetDiagnosisIds: ['1.1'],
           targetCriterionIds: ['1.1_criterion_A'],
@@ -251,7 +273,8 @@ function getFallbackQuestion(candidateSummaries: any[], alreadyAsked: string[]):
             { label: { en: '4 to 72 hours (1 to 3 days)', ar: 'من ٤ إلى ٧٢ ساعة (١-٣ أيام)' }, value: '4-72hr' },
             { label: { en: '30 minutes to 4 hours', ar: 'من ٣٠ دقيقة إلى ٤ ساعات' }, value: '30min-4hr' },
             { label: { en: 'Less than 30 minutes', ar: 'أقل من ٣٠ دقيقة' }, value: '<30min' },
-            { label: { en: 'More than 72 hours (more than 3 days)', ar: 'أكثر من ٧٢ ساعة (أكثر من ٣ أيام)' }, value: '>72hr' }
+            { label: { en: 'More than 72 hours (more than 3 days)', ar: 'أكثر من ٧٢ ساعة (أكثر من ٣ أيام)' }, value: '>72hr' },
+            { label: { en: "I don't know / Not sure", ar: "لا أعلم / غير متأكد" }, value: 'unknown' }
           ],
           targetDiagnosisIds: ['1.1'],
           targetCriterionIds: ['1.1_criterion_B'],
@@ -269,7 +292,8 @@ function getFallbackQuestion(candidateSummaries: any[], alreadyAsked: string[]):
           answerType: 'yes-no',
           options: [
             { label: { en: 'Yes', ar: 'نعم' }, value: 'yes' },
-            { label: { en: 'No', ar: 'لا' }, value: 'no' }
+            { label: { en: 'No', ar: 'لا' }, value: 'no' },
+            { label: { en: "I don't know / Not sure", ar: "لا أعلم / غير متأكد" }, value: 'unknown' }
           ],
           targetDiagnosisIds: ['1.1'],
           targetCriterionIds: ['1.1_criterion_C'],
@@ -287,7 +311,8 @@ function getFallbackQuestion(candidateSummaries: any[], alreadyAsked: string[]):
           answerType: 'yes-no',
           options: [
             { label: { en: 'Yes (2 or more times)', ar: 'نعم (مرتين أو أكثر)' }, value: 'yes' },
-            { label: { en: 'No (fewer than 2 times)', ar: 'لا (أقل من مرتين)' }, value: 'no' }
+            { label: { en: 'No (fewer than 2 times)', ar: 'لا (أقل من مرتين)' }, value: 'no' },
+            { label: { en: "I don't know / Not sure", ar: "لا أعلم / غير متأكد" }, value: 'unknown' }
           ],
           targetDiagnosisIds: ['1.2'],
           targetCriterionIds: ['1.2_criterion_A'],
@@ -320,7 +345,7 @@ app.post('/api/generate-follow-up', async (req, res) => {
         questions: [],
         context: {
           en: `Urgent clinical red flag(s) identified (${activeRedFlags.map(r => r.nameEn).join(', ')}). For patient safety, adaptive questioning is halted. Specialist medical evaluation is strongly recommended.`,
-          ar: `تم تحديد علامة/علامات خطر سريرية عاجلة. لحماية المريض، تم إيقاف الأسئلة التكيفية. يُوصى بشرة بطلب تقييم طبي عاجل.`
+          ar: `تم تحديد علامة/علامات خطر سريرية عاجلة. لحماية المريض، تم إيقاف الأسئلة التكيفية. يُوصى بشدة بطلب تقييم طبي عاجل.`
         }
       });
     }
@@ -342,18 +367,25 @@ app.post('/api/generate-follow-up', async (req, res) => {
       });
     }
 
-    // 4. Extract Unresolved Criteria
+    // 4. Extract Active Candidate Summaries & Unresolved Criteria
     const candidateSummaries = engineResult.evaluations
       .filter(e => e.overallStatus === 'fulfilled' || e.overallStatus === 'partial' || e.overallStatus === 'unknown')
       .map(e => ({
         diagnosisId: e.diagnosisId,
         diagnosisName: e.diagnosisName,
         overallStatus: e.overallStatus,
+        fulfilledCriteria: e.criteria
+          .filter(c => c.status === 'fulfilled')
+          .map(c => ({ code: c.code, criterionId: c.criterionId, evidence: c.evidence?.en || '' })),
+        notFulfilledCriteria: e.criteria
+          .filter(c => c.status === 'not_fulfilled')
+          .map(c => ({ code: c.code, criterionId: c.criterionId, evidence: c.evidence?.en || '' })),
         unresolvedCriteria: e.criteria
           .filter(c => c.status === 'unknown' || c.status === 'partial')
           .map(c => ({
             criterionId: c.criterionId,
             code: c.code,
+            status: c.status,
             evidence: c.evidence?.en || '',
             missingInformation: c.missingInformation?.en || ''
           }))
@@ -373,10 +405,14 @@ app.post('/api/generate-follow-up', async (req, res) => {
       });
     }
 
+    // Check if aura is explicitly denied
+    const auraDenied = answers.has_aura === 'no' || answers.has_aura === 'false';
+
     // Combine already asked question IDs and keys present in answers
     const excludedKeys = Array.from(new Set([
       ...alreadyAskedQuestionIds,
-      ...Object.keys(answers)
+      ...Object.keys(answers),
+      ...(auraDenied ? ['lifetime_aura_attacks', 'aura_duration', 'aura_headache_timing', 'aura_visual', 'aura_sensory', 'aura_speech', 'aura_motor', '1.2_criterion_A', '1.2_criterion_B', '1.2_criterion_C'] : [])
     ]));
 
     // 5. Build Structured Gemini Prompt
@@ -392,6 +428,15 @@ CRITICAL ARCHITECTURAL BOUNDARIES:
 6. Do NOT ask any question that has already been asked or answered in the list of excluded keys.
 7. Present questions in a clear, accessible tone (do NOT mention technical labels like "Criterion C1" in patient question text).
 8. Every question MUST use a mappedAnswerKey from the approved allowlist: ${JSON.stringify(Object.keys(ALLOWED_MAPPED_ANSWER_KEYS))}.
+9. EVERY QUESTION OPTIONS ARRAY MUST INCLUDE A 3RD OPTION FOR UNCERTAINTY:
+   { "label": { "en": "I don't know / Not sure", "ar": "لا أعلم / غير متأكد" }, "value": "unknown" }
+
+CLINICAL SELECTION PRIORITY:
+Rank questions using this priority:
+- Priority 1: Unresolved mandatory criteria required to establish or exclude a current leading candidate diagnosis (e.g. 1.1 Criterion A, B, C).
+- Priority 2: Questions that distinguish between two or more current active candidate diagnoses.
+- Priority 3: Questions that resolve clinically important differential diagnoses.
+- Priority 4: Questions that resolve lower-impact descriptive information.
 
 Candidate Diagnoses and Unresolved Criteria:
 ${JSON.stringify(candidateSummaries, null, 2)}
@@ -415,7 +460,8 @@ Output Format (JSON ONLY):
       "answerType": "single-choice",
       "options": [
         { "label": { "en": "5 or more attacks", "ar": "٥ نوبات أو أكثر" }, "value": ">=5" },
-        { "label": { "en": "Fewer than 5 attacks (1 to 4)", "ar": "أقل من ٥ نوبات (١ إلى ٤)" }, "value": "<5" }
+        { "label": { "en": "Fewer than 5 attacks (1 to 4)", "ar": "أقل من ٥ نوبات (١ إلى ٤)" }, "value": "<5" },
+        { "label": { "en": "I don't know / Not sure", "ar": "لا أعلم / غير متأكد" }, "value": "unknown" }
       ],
       "targetDiagnosisIds": ["1.1"],
       "targetCriterionIds": ["1.1_criterion_A"],

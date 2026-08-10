@@ -144,29 +144,34 @@ function evaluateMigraineWithoutAura(answers: Answer): DiagnosticEvaluation {
   // 3) Moderate or severe intensity (VAS >= 4)
   // 4) Aggravation by or causing avoidance of routine physical activity
   // -----------------------------------------------------------------------
-  const location = Array.isArray(answers.location) ? answers.location : undefined;
-  const quality = Array.isArray(answers.quality) ? answers.quality : undefined;
+  const locationRaw = answers.location;
+  const locationArr = Array.isArray(locationRaw) ? locationRaw : (typeof locationRaw === 'string' ? [locationRaw] : undefined);
+  
+  const qualityRaw = answers.quality;
+  const qualityArr = Array.isArray(qualityRaw) ? qualityRaw : (typeof qualityRaw === 'string' ? [qualityRaw] : undefined);
   const vas = answers.severity_vas !== undefined && answers.severity_vas !== null ? Number(answers.severity_vas) : undefined;
   const aggravation = answers.aggravation_activity as string | undefined;
 
   // 3-state evaluation for each feature: 'true' | 'false' | 'unknown'
   let unilateralState: 'true' | 'false' | 'unknown' = 'unknown';
-  if (location !== undefined) {
-    if (location.includes('unilateral')) {
+  if (locationArr !== undefined) {
+    if (locationArr.includes('unilateral')) {
       unilateralState = 'true';
-    } else if (location.includes('bilateral') && !location.includes('unilateral')) {
+    } else if (locationArr.includes('bilateral') && !locationArr.includes('unilateral')) {
       unilateralState = 'false';
     } else {
-      // Anatomical location labels (temporal, periorbital, frontal, occipital) do NOT prove laterality
+      // Anatomical location labels (temporal, periorbital, frontal, occipital, unknown) do NOT prove laterality
       unilateralState = 'unknown';
     }
   }
 
   let pulsatingState: 'true' | 'false' | 'unknown' = 'unknown';
-  if (quality !== undefined) {
-    if (quality.includes('pulsating')) {
+  if (qualityArr !== undefined) {
+    if (qualityArr.includes('pulsating')) {
       pulsatingState = 'true';
-    } else if (quality.length > 0) {
+    } else if (qualityArr.includes('unknown')) {
+      pulsatingState = 'unknown';
+    } else if (qualityArr.length > 0) {
       pulsatingState = 'false';
     } else {
       pulsatingState = 'unknown';

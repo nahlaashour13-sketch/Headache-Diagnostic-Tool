@@ -413,11 +413,14 @@ function evaluateMigraineWithAura(answers: Answer): DiagnosticEvaluation {
   const def = ICHD3_DIAGNOSTIC_CRITERIA['1.2'];
   const criteriaEvaluations: CriterionEvaluation[] = [];
 
-  const hasAura = answers.has_aura as string | undefined;
-  const auraVisual = answers.aura_visual === 'yes';
-  const auraSensory = answers.aura_sensory === 'yes';
-  const auraSpeech = answers.aura_speech === 'yes';
-  const auraMotor = answers.aura_motor === 'yes';
+  const rawHasAura = answers.has_aura !== undefined ? String(answers.has_aura).toLowerCase() : undefined;
+  const isAuraExplicitNo = rawHasAura === 'no' || rawHasAura === 'false' || rawHasAura === 'none';
+  const isAuraExplicitYes = rawHasAura === 'yes' || rawHasAura === 'true';
+
+  const auraVisual = answers.aura_visual === 'yes' || answers.aura_visual === 'true';
+  const auraSensory = answers.aura_sensory === 'yes' || answers.aura_sensory === 'true';
+  const auraSpeech = answers.aura_speech === 'yes' || answers.aura_speech === 'true';
+  const auraMotor = answers.aura_motor === 'yes' || answers.aura_motor === 'true';
   const auraDuration = answers.aura_duration as string | undefined;
   const auraTiming = answers.aura_headache_timing as string | undefined;
 
@@ -445,10 +448,10 @@ function evaluateMigraineWithAura(answers: Answer): DiagnosticEvaluation {
       };
       missingA = undefined;
     }
-  } else if (hasAura === 'no') {
+  } else if (isAuraExplicitNo) {
     statusA = 'not_fulfilled';
     evidenceA = { en: 'Patient explicitly denies experiencing aura symptoms.', ar: 'ينفي المريض صراحة وجود أعراض أورة.' };
-  } else if (hasAura === 'yes') {
+  } else if (isAuraExplicitYes) {
     statusA = 'partial';
     evidenceA = {
       en: 'Aura symptoms reported. Exact count of >=2 attacks fulfilling Criteria B and C needs explicit clinical verification.',
@@ -473,21 +476,21 @@ function evaluateMigraineWithAura(answers: Answer): DiagnosticEvaluation {
   const auraTypesEn: string[] = [];
   const auraTypesAr: string[] = [];
 
-  if (answers.aura_visual === 'yes') { auraTypesEn.push('Visual'); auraTypesAr.push('بصرية'); }
-  if (answers.aura_sensory === 'yes') { auraTypesEn.push('Sensory'); auraTypesAr.push('حسية'); }
-  if (answers.aura_speech === 'yes') { auraTypesEn.push('Speech/Language'); auraTypesAr.push('نطقية'); }
-  if (answers.aura_motor === 'yes') { auraTypesEn.push('Motor Weakness'); auraTypesAr.push('حركية (ضعف)'); }
+  if (auraVisual) { auraTypesEn.push('Visual'); auraTypesAr.push('بصرية'); }
+  if (auraSensory) { auraTypesEn.push('Sensory'); auraTypesAr.push('حسية'); }
+  if (auraSpeech) { auraTypesEn.push('Speech/Language'); auraTypesAr.push('نطقية'); }
+  if (auraMotor) { auraTypesEn.push('Motor Weakness'); auraTypesAr.push('حركية (ضعف)'); }
 
   const visualAns = answers.aura_visual as string | undefined;
   const sensoryAns = answers.aura_sensory as string | undefined;
   const speechAns = answers.aura_speech as string | undefined;
   const motorAns = answers.aura_motor as string | undefined;
 
-  if (hasAura === 'no') {
+  if (isAuraExplicitNo) {
     statusB = 'not_fulfilled';
   } else if (auraTypesEn.length > 0) {
     statusB = 'fulfilled';
-  } else if (hasAura === 'yes') {
+  } else if (isAuraExplicitYes) {
     if (visualAns === 'no' && sensoryAns === 'no' && speechAns === 'no' && motorAns === 'no') {
       statusB = 'not_fulfilled';
     } else {
@@ -501,10 +504,10 @@ function evaluateMigraineWithAura(answers: Answer): DiagnosticEvaluation {
     code: 'B',
     status: statusB,
     evidence: {
-      en: auraTypesEn.length > 0 ? `Confirmed reversible aura categories: ${auraTypesEn.join(', ')}.` : hasAura === 'no' ? 'No aura symptoms present.' : 'Aura reported but specific symptom categories not selected.',
-      ar: auraTypesAr.length > 0 ? `فئات الأورة القابلة للشفاء المؤكدة: ${auraTypesAr.join('، ')}.` : hasAura === 'no' ? 'لا توجد أعراض أورة.' : 'تم الإبلاغ عن أورة دون تحديد الفئات.'
+      en: auraTypesEn.length > 0 ? `Confirmed reversible aura categories: ${auraTypesEn.join(', ')}.` : isAuraExplicitNo ? 'No aura symptoms present.' : 'Aura reported but specific symptom categories not selected.',
+      ar: auraTypesAr.length > 0 ? `فئات الأورة القابلة للشفاء المؤكدة: ${auraTypesAr.join('، ')}.` : isAuraExplicitNo ? 'لا توجد أعراض أورة.' : 'تم الإبلاغ عن أورة دون تحديد الفئات.'
     },
-    missingInformation: hasAura === 'yes' && auraTypesEn.length === 0 ? { en: 'Selection of specific aura symptom type', ar: 'تحديد نوع الأورة المحددة' } : undefined
+    missingInformation: isAuraExplicitYes && auraTypesEn.length === 0 ? { en: 'Selection of specific aura symptom type', ar: 'تحديد نوع الأورة المحددة' } : undefined
   });
 
   // Criterion C: At least 3 of the 6 aura characteristics:
@@ -562,7 +565,7 @@ function evaluateMigraineWithAura(answers: Answer): DiagnosticEvaluation {
   let statusC: CriterionStatus = 'unknown';
   let missingC: Localized<string> | undefined;
 
-  if (hasAura === 'no') {
+  if (isAuraExplicitNo) {
     statusC = 'not_fulfilled';
   } else if (confirmedTrueC >= 3) {
     statusC = 'fulfilled';
@@ -639,11 +642,11 @@ function evaluateMigraineWithAura(answers: Answer): DiagnosticEvaluation {
   const missingList = criteriaEvaluations.map(c => c.missingInformation).filter((m): m is Localized<string> => m !== undefined);
 
   let overallStatus: DiagnosticStatus = 'not_fulfilled';
-  if (hasAura === 'no' || statusB === 'not_fulfilled' || statusC === 'not_fulfilled') {
+  if (isAuraExplicitNo || statusA === 'not_fulfilled' || statusB === 'not_fulfilled' || statusC === 'not_fulfilled') {
     overallStatus = 'not_fulfilled';
   } else if (statusA === 'fulfilled' && statusB === 'fulfilled' && statusC === 'fulfilled' && statusD === 'fulfilled') {
     overallStatus = 'fulfilled';
-  } else if (hasAura === 'yes' && (statusB === 'fulfilled' || statusB === 'partial' || statusC === 'fulfilled' || statusC === 'partial')) {
+  } else if (isAuraExplicitYes && (statusB === 'fulfilled' || statusB === 'partial' || statusC === 'fulfilled' || statusC === 'partial')) {
     overallStatus = 'partial';
   } else {
     overallStatus = 'unknown';

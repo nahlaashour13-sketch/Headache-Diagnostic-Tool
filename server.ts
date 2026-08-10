@@ -12,6 +12,7 @@ app.use(express.json({ limit: '10mb' }));
 
 // Approved deterministic mapping allowlist for mappedAnswerKey
 const ALLOWED_MAPPED_ANSWER_KEYS: Record<string, { diagnosisId: string; criterionId: string }> = {
+  'has_aura': { diagnosisId: '1.2', criterionId: '1.2_criterion_A' },
   'lifetime_headache_attacks': { diagnosisId: '1.1', criterionId: '1.1_criterion_A' },
   'duration': { diagnosisId: '1.1', criterionId: '1.1_criterion_B' },
   'aggravation_activity': { diagnosisId: '1.1', criterionId: '1.1_criterion_C' },
@@ -406,13 +407,14 @@ app.post('/api/generate-follow-up', async (req, res) => {
     }
 
     // Check if aura is explicitly denied
-    const auraDenied = answers.has_aura === 'no' || answers.has_aura === 'false';
+    const rawHasAuraStr = answers.has_aura !== undefined ? String(answers.has_aura).toLowerCase() : '';
+    const auraDenied = rawHasAuraStr === 'no' || rawHasAuraStr === 'false' || rawHasAuraStr === 'none' || answers.has_aura === false;
 
     // Combine already asked question IDs and keys present in answers
     const excludedKeys = Array.from(new Set([
       ...alreadyAskedQuestionIds,
       ...Object.keys(answers),
-      ...(auraDenied ? ['lifetime_aura_attacks', 'aura_duration', 'aura_headache_timing', 'aura_visual', 'aura_sensory', 'aura_speech', 'aura_motor', '1.2_criterion_A', '1.2_criterion_B', '1.2_criterion_C'] : [])
+      ...(auraDenied ? ['has_aura', 'lifetime_aura_attacks', 'aura_duration', 'aura_headache_timing', 'aura_visual', 'aura_sensory', 'aura_speech', 'aura_motor', '1.2_criterion_A', '1.2_criterion_B', '1.2_criterion_C', '1.2_criterion_D'] : [])
     ]));
 
     // 5. Build Structured Gemini Prompt

@@ -70,14 +70,29 @@ export interface MenstrualCycleTrackingAnswer {
   [monthKey: string]: MenstrualCycleMonth; // e.g., "month1", "month2", "month3"
 }
 
+export interface AdaptiveOption {
+  label: Localized<string>;
+  value: string | number;
+  description?: Localized<string>;
+}
+
 export interface FollowUpQuestion {
   id: string;
   question: Localized<string>;
+  answerType?: QuestionType | 'single-choice' | 'single_choice' | 'multiple-choice' | 'multiple_choice' | 'yes-no' | 'yes_no' | 'number' | 'text' | 'textarea';
+  options?: AdaptiveOption[];
+  targetDiagnosisIds?: string[];
+  targetCriterionIds?: string[];
+  mappedAnswerKey?: string;
+  rationale?: Localized<string> | string;
 }
 
 export interface FollowUpResponse {
   context?: Localized<string> | null;
   questions: FollowUpQuestion[];
+  stop?: boolean;
+  stopReason?: 'red_flag' | 'max_questions_reached' | 'clarity_reached' | 'no_unresolved_criteria' | 'error';
+  adaptiveQuestionCount?: number;
 }
 
 export interface FollowUpAnswers {
@@ -96,4 +111,64 @@ export interface DiagnosisResult {
     BDI_BAI_Screening?: string;
   };
   rawResponse?: string; // For debugging or full detail
+}
+
+// Deterministic Diagnostic Engine Types
+export type DiagnosticStatus = 'fulfilled' | 'not_fulfilled' | 'unknown' | 'partial';
+export type CriterionStatus = 'fulfilled' | 'not_fulfilled' | 'unknown' | 'partial';
+export type RedFlagStatus = 'present' | 'absent' | 'unknown';
+export type RedFlagSeverity = 'high' | 'medium' | 'low';
+
+export interface ICHD3Criterion {
+  id: string;
+  diagnosisId: string;
+  code: string; // e.g. "A", "B", "C", "D", "E"
+  label: Localized<string>;
+  icd3Reference: string; // e.g. "ICHD-3 1.1 Criterion B"
+  description?: Localized<string>;
+}
+
+export interface ICHD3DiagnosisDefinition {
+  id: string; // e.g., "1.1", "1.2", "1.3", "8.2", "A1.1.1", "A1.1.2"
+  icd3Code: string;
+  name: Localized<string>;
+  category: Localized<string>;
+  criteria: ICHD3Criterion[];
+}
+
+export interface CriterionEvaluation {
+  id: string;
+  criterionId: string;
+  code: string;
+  status: CriterionStatus;
+  evidence: Localized<string>;
+  missingInformation?: Localized<string>;
+  rationale?: Localized<string>;
+}
+
+export interface DiagnosticEvaluation {
+  diagnosisId: string;
+  diagnosisName: Localized<string>;
+  icd3Code: string;
+  overallStatus: DiagnosticStatus;
+  criteria: CriterionEvaluation[];
+  rationale: Localized<string>;
+  fulfilledCriteriaCount: number;
+  totalCriteriaCount: number;
+  missingInformationList: Localized<string>[];
+}
+
+export interface RedFlagEvaluation {
+  id: string;
+  category: string;
+  status: RedFlagStatus;
+  severity: RedFlagSeverity;
+  rationale: Localized<string>;
+}
+
+export interface DiagnosticEngineResult {
+  evaluations: DiagnosticEvaluation[];
+  redFlags: RedFlagEvaluation[];
+  primaryCandidates: DiagnosticEvaluation[];
+  summary: Localized<string>;
 }

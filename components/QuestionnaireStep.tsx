@@ -81,10 +81,9 @@ const MultipleChoiceInput: React.FC<{ question: Question; value: string[] | unde
     const currentValues = value || [];
     let newValues;
 
-    if (optionValue === 'none') {
-        // If 'None' is selected, deselect all others and select only 'None'.
-        // If 'None' is already selected and is being deselected, clear the selection.
-        newValues = currentValues.includes('none') ? [] : ['none'];
+    if (optionValue === 'none' || optionValue === 'unknown') {
+        // If 'none' or 'unknown' is selected, deselect all others and select only that option.
+        newValues = currentValues.includes(optionValue) ? [] : [optionValue];
     } else {
         // If any other option is selected
         let updatedValues = [...currentValues];
@@ -97,8 +96,8 @@ const MultipleChoiceInput: React.FC<{ question: Question; value: string[] | unde
             // Select the option
             updatedValues.push(optionValue);
         }
-        // Remove 'None' if any other option is active
-        newValues = updatedValues.filter(v => v !== 'none');
+        // Remove 'none' and 'unknown' if any specific option is active
+        newValues = updatedValues.filter(v => v !== 'none' && v !== 'unknown');
     }
     
     onChange(newValues);
@@ -131,21 +130,28 @@ const MultipleChoiceInput: React.FC<{ question: Question; value: string[] | unde
   );
 };
 
-const YesNoInput: React.FC<{ question: Question; value: string | undefined; onChange: (value: 'yes' | 'no') => void; }> = ({ question, value, onChange }) => (
-  <div className="mt-2 flex space-x-4">
+const YesNoInput: React.FC<{ question: Question; value: string | undefined; onChange: (value: 'yes' | 'no' | 'unknown') => void; }> = ({ question, value, onChange }) => (
+  <div className="mt-2 flex flex-wrap gap-2">
     <button
       type="button"
       onClick={() => onChange('yes')}
-      className={`px-6 py-2 rounded-md text-sm font-medium transition-colors ${value === 'yes' ? 'bg-blue-500 text-white ring-2 ring-blue-300' : 'bg-slate-700 hover:bg-slate-600 text-slate-200'}`}
+      className={`px-5 py-2 rounded-md text-sm font-medium transition-colors ${value === 'yes' ? 'bg-blue-500 text-white ring-2 ring-blue-300' : 'bg-slate-700 hover:bg-slate-600 text-slate-200'}`}
     >
       Yes / نعم
     </button>
     <button
       type="button"
       onClick={() => onChange('no')}
-      className={`px-6 py-2 rounded-md text-sm font-medium transition-colors ${value === 'no' ? 'bg-blue-500 text-white ring-2 ring-blue-300' : 'bg-slate-700 hover:bg-slate-600 text-slate-200'}`}
+      className={`px-5 py-2 rounded-md text-sm font-medium transition-colors ${value === 'no' ? 'bg-blue-500 text-white ring-2 ring-blue-300' : 'bg-slate-700 hover:bg-slate-600 text-slate-200'}`}
     >
       No / لا
+    </button>
+    <button
+      type="button"
+      onClick={() => onChange('unknown')}
+      className={`px-5 py-2 rounded-md text-sm font-medium transition-colors ${value === 'unknown' ? 'bg-blue-500 text-white ring-2 ring-blue-300' : 'bg-slate-700 hover:bg-slate-600 text-slate-200'}`}
+    >
+      I don't know / Not sure / لا أعلم / غير متأكد
     </button>
   </div>
 );

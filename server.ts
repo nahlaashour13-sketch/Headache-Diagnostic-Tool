@@ -1,11 +1,28 @@
 import express from 'express';
 import path from 'path';
 import { GoogleGenAI } from '@google/genai';
+import { evaluateHeadacheAnswers } from './diagnosticEngine';
+import { ICHD3_DIAGNOSTIC_CRITERIA } from './diagnosticCriteria';
+import { FollowUpQuestion, FollowUpResponse, DiagnosticEngineResult } from './types';
 
 const app = express();
 const PORT = 3000;
 
 app.use(express.json({ limit: '10mb' }));
+
+// Approved deterministic mapping allowlist for mappedAnswerKey
+const ALLOWED_MAPPED_ANSWER_KEYS: Record<string, { diagnosisId: string; criterionId: string }> = {
+  'lifetime_headache_attacks': { diagnosisId: '1.1', criterionId: '1.1_criterion_A' },
+  'duration': { diagnosisId: '1.1', criterionId: '1.1_criterion_B' },
+  'aggravation_activity': { diagnosisId: '1.1', criterionId: '1.1_criterion_C' },
+  'lifetime_aura_attacks': { diagnosisId: '1.2', criterionId: '1.2_criterion_A' },
+  'aura_duration': { diagnosisId: '1.2', criterionId: '1.2_criterion_C' },
+  'aura_headache_timing': { diagnosisId: '1.2', criterionId: '1.2_criterion_C' },
+};
+
+const ALL_CRITERIA_IDS = new Set(
+  Object.values(ICHD3_DIAGNOSTIC_CRITERIA).flatMap(d => d.criteria.map(c => c.id))
+);
 
 const formatAnswersForPrompt = (answers: any, sections: any[]): string => {
   if (!answers || !sections) return '';
@@ -119,40 +136,295 @@ const parseJSONResponse = (text: string) => {
   }
 };
 
+/**
+ * Strict server-side question validation
+ */
+function validateQuestion(
+  q: any,
+  candidateSummaries: any[],
+  excludedKeys: string[]
+): boolean {
+  if (!q || typeof q !== 'object') return false;
+
+  // A) Has valid id
+  if (!q.id || typeof q.id !== 'string' || q.id.trim() === '') return false;
+
+  // B) Has patient-facing text in English and Arabic
+  if (!q.question || typeof q.question !== 'object') return false;
+  if (!q.question.en || typeof q.question.en !== 'string' || q.question.en.trim() === '') return false;
+  if (!q.question.ar || typeof q.question.ar !== 'string' || q.question.ar.trim() === '') return false;
+
+  // C) Has valid answerType
+  const validAnswerTypes = ['single-choice', 'single_choice', 'multiple-choice', 'multiple_choice', 'yes-no', 'yes_no', 'number', 'text', 'textarea'];
+  if (!q.answerType || !validAnswerTypes.includes(String(q.answerType))) return false;
+
+  // D) Has valid options when answerType requires options
+  const requiresOptions = ['single-choice', 'single_choice', 'multiple-choice', 'multiple_choice', 'yes-no', 'yes_no'];
+  if (requiresOptions.includes(String(q.answerType))) {
+    if (!Array.isArray(q.options) || q.options.length === 0) return false;
+    for (const opt of q.options) {
+      if (!opt || opt.value === undefined || opt.value === null) return false;
+      if (!opt.label || typeof opt.label !== 'object') return false;
+      if (!opt.label.en || typeof opt.label.en !== 'string' || opt.label.en.trim() === '') return false;
+      if (!opt.label.ar || typeof opt.label.ar !== 'string' || opt.label.ar.trim() === '') return false;
+    }
+  }
+
+  // E) Non-empty targetCriterionIds
+  if (!Array.isArray(q.targetCriterionIds) || q.targetCriterionIds.length === 0) return false;
+
+  // F) Every targetCriterionId MUST exist in deterministic ICHD-3 criteria definitions
+  for (const tcId of q.targetCriterionIds) {
+    if (!ALL_CRITERIA_IDS.has(tcId)) return false;
+  }
+
+  // G) Every targetCriterionId MUST currently be unresolved (unknown or partial) in candidateSummaries
+  const unresolvedCriterionIds = new Set(
+    candidateSummaries.flatMap(c => c.unresolvedCriteria.map((uc: any) => uc.criterionId))
+  );
+  for (const tcId of q.targetCriterionIds) {
+    if (!unresolvedCriterionIds.has(tcId)) return false;
+  }
+
+  // H) Every targetDiagnosisId MUST correspond to a current candidate diagnosis
+  if (!Array.isArray(q.targetDiagnosisIds) || q.targetDiagnosisIds.length === 0) return false;
+  const candidateDiagnosisIds = new Set(candidateSummaries.map(c => c.diagnosisId));
+  for (const tdId of q.targetDiagnosisIds) {
+    if (!candidateDiagnosisIds.has(tdId)) return false;
+  }
+
+  // I) Every targetCriterionId MUST belong to one of targetDiagnosisIds
+  for (const tcId of q.targetCriterionIds) {
+    const matchingCandidate = candidateSummaries.find(c => 
+      q.targetDiagnosisIds.includes(c.diagnosisId) &&
+      c.unresolvedCriteria.some((uc: any) => uc.criterionId === tcId)
+    );
+    if (!matchingCandidate) return false;
+  }
+
+  // J) mappedAnswerKey MUST be in controlled allowlist
+  if (!q.mappedAnswerKey || typeof q.mappedAnswerKey !== 'string') return false;
+  const allowedMeta = ALLOWED_MAPPED_ANSWER_KEYS[q.mappedAnswerKey];
+  if (!allowedMeta) return false; // Reject invented keys
+
+  // Ensure mapped key matches target diagnosis and criterion
+  if (!q.targetDiagnosisIds.includes(allowedMeta.diagnosisId)) return false;
+  if (!q.targetCriterionIds.includes(allowedMeta.criterionId)) return false;
+
+  // K) Duplicate question protection: mapped key or id must not be in excludedKeys
+  if (excludedKeys.includes(q.mappedAnswerKey) || excludedKeys.includes(q.id)) return false;
+
+  return true;
+}
+
+function getFallbackQuestion(candidateSummaries: any[], alreadyAsked: string[]): FollowUpQuestion | null {
+  for (const candidate of candidateSummaries) {
+    for (const crit of candidate.unresolvedCriteria) {
+      const cId = crit.criterionId;
+      if (cId === '1.1_criterion_A' && !alreadyAsked.includes('lifetime_headache_attacks')) {
+        return {
+          id: 'adaptive_fallback_lifetime_attacks',
+          question: {
+            en: 'How many separate headache attacks have you experienced in your entire lifetime?',
+            ar: 'كم عدد نوبات الصداع المنفصلة التي تعرضت لها طوال حياتك؟'
+          },
+          answerType: 'single-choice',
+          options: [
+            { label: { en: '5 or more attacks', ar: '٥ نوبات أو أكثر' }, value: '>=5' },
+            { label: { en: 'Fewer than 5 attacks (1 to 4)', ar: 'أقل من ٥ نوبات (١ إلى ٤)' }, value: '<5' }
+          ],
+          targetDiagnosisIds: ['1.1'],
+          targetCriterionIds: ['1.1_criterion_A'],
+          mappedAnswerKey: 'lifetime_headache_attacks',
+          rationale: 'Fallback for 1.1 Criterion A (requires >=5 lifetime attacks)'
+        };
+      }
+      if (cId === '1.1_criterion_B' && !alreadyAsked.includes('duration')) {
+        return {
+          id: 'adaptive_fallback_duration',
+          question: {
+            en: 'Without taking medication, how long does a typical headache attack usually last?',
+            ar: 'بدون أخذ علاج، كم تستغرق نوبة الصداع النموذجية عادةً؟'
+          },
+          answerType: 'single-choice',
+          options: [
+            { label: { en: '4 to 72 hours (1 to 3 days)', ar: 'من ٤ إلى ٧٢ ساعة (١-٣ أيام)' }, value: '4-72hr' },
+            { label: { en: '30 minutes to 4 hours', ar: 'من ٣٠ دقيقة إلى ٤ ساعات' }, value: '30min-4hr' },
+            { label: { en: 'Less than 30 minutes', ar: 'أقل من ٣٠ دقيقة' }, value: '<30min' },
+            { label: { en: 'More than 72 hours (more than 3 days)', ar: 'أكثر من ٧٢ ساعة (أكثر من ٣ أيام)' }, value: '>72hr' }
+          ],
+          targetDiagnosisIds: ['1.1'],
+          targetCriterionIds: ['1.1_criterion_B'],
+          mappedAnswerKey: 'duration',
+          rationale: 'Fallback for 1.1 Criterion B (untreated duration 4-72 hours)'
+        };
+      }
+      if (cId === '1.1_criterion_C' && !alreadyAsked.includes('aggravation_activity')) {
+        return {
+          id: 'adaptive_fallback_aggravation',
+          question: {
+            en: 'Does routine physical activity (like walking or climbing stairs) make your headache noticeably worse, or do you avoid such activity during an attack?',
+            ar: 'هل يسبب النشاط البدني الروتيني (مثل المشي أو صعود الدرج) تفاقم الصداع بشكل ملحوظ، أو تجنب هذا النشاط أثناء النوبة؟'
+          },
+          answerType: 'yes-no',
+          options: [
+            { label: { en: 'Yes', ar: 'نعم' }, value: 'yes' },
+            { label: { en: 'No', ar: 'لا' }, value: 'no' }
+          ],
+          targetDiagnosisIds: ['1.1'],
+          targetCriterionIds: ['1.1_criterion_C'],
+          mappedAnswerKey: 'aggravation_activity',
+          rationale: 'Fallback for 1.1 Criterion C feature 4'
+        };
+      }
+      if (cId === '1.2_criterion_A' && !alreadyAsked.includes('lifetime_aura_attacks')) {
+        return {
+          id: 'adaptive_fallback_lifetime_aura',
+          question: {
+            en: 'Have you experienced at least 2 distinct episodes of aura symptoms (such as flashing lights, blind spots, or tingling) preceding or accompanying your headaches?',
+            ar: 'هل تعرضت لنوبتي أورة متميزتين على الأقل (مثل أضواء وامرجة أو نقاط بصرية أو تنميل) تسبق الصداع أو تصاحبه؟'
+          },
+          answerType: 'yes-no',
+          options: [
+            { label: { en: 'Yes (2 or more times)', ar: 'نعم (مرتين أو أكثر)' }, value: 'yes' },
+            { label: { en: 'No (fewer than 2 times)', ar: 'لا (أقل من مرتين)' }, value: 'no' }
+          ],
+          targetDiagnosisIds: ['1.2'],
+          targetCriterionIds: ['1.2_criterion_A'],
+          mappedAnswerKey: 'lifetime_aura_attacks',
+          rationale: 'Fallback for 1.2 Criterion A (requires >=2 aura attacks)'
+        };
+      }
+    }
+  }
+  return null;
+}
+
 app.post('/api/generate-follow-up', async (req, res) => {
   try {
-    const { answers, visibleSections } = req.body;
-    const formattedAnswers = formatAnswersForPrompt(answers, visibleSections);
+    const { answers = {}, visibleSections = [], alreadyAskedQuestionIds = [], adaptiveQuestionCount = 0 } = req.body;
 
+    // 1. Run Deterministic ICHD-3 Diagnostic Engine
+    const engineResult: DiagnosticEngineResult = evaluateHeadacheAnswers(answers);
+
+    console.log('[Adaptive Engine] Candidates:', engineResult.primaryCandidates.map(c => `${c.diagnosisId}: ${c.overallStatus}`));
+    console.log('[Adaptive Engine] Red Flags Present:', engineResult.redFlags.filter(r => r.status === 'present').map(r => r.nameEn));
+
+    // 2. Urgent Safety Check: Stop if Red Flag Present
+    const activeRedFlags = engineResult.redFlags.filter(r => r.status === 'present');
+    if (activeRedFlags.length > 0) {
+      return res.json({
+        stop: true,
+        stopReason: 'red_flag',
+        adaptiveQuestionCount,
+        questions: [],
+        context: {
+          en: `Urgent clinical red flag(s) identified (${activeRedFlags.map(r => r.nameEn).join(', ')}). For patient safety, adaptive questioning is halted. Specialist medical evaluation is strongly recommended.`,
+          ar: `تم تحديد علامة/علامات خطر سريرية عاجلة. لحماية المريض، تم إيقاف الأسئلة التكيفية. يُوصى بشرة بطلب تقييم طبي عاجل.`
+        }
+      });
+    }
+
+    // 3. Stopping Condition: Max Adaptive Questions (STRICT CAP AT 4)
+    const MAX_ADAPTIVE_QUESTIONS = 4;
+    const remainingSlots = MAX_ADAPTIVE_QUESTIONS - adaptiveQuestionCount;
+
+    if (remainingSlots <= 0) {
+      return res.json({
+        stop: true,
+        stopReason: 'max_questions_reached',
+        adaptiveQuestionCount,
+        questions: [],
+        context: {
+          en: `Maximum follow-up question limit reached (${MAX_ADAPTIVE_QUESTIONS} questions). Proceeding directly to diagnostic analysis.`,
+          ar: `تم الوصول إلى الحد الأقصى لأسئلة المتابعة (${MAX_ADAPTIVE_QUESTIONS} أسئلة). الجاري الانتقال إلى التحليل التشخيصي النهائي.`
+        }
+      });
+    }
+
+    // 4. Extract Unresolved Criteria
+    const candidateSummaries = engineResult.evaluations
+      .filter(e => e.overallStatus === 'fulfilled' || e.overallStatus === 'partial' || e.overallStatus === 'unknown')
+      .map(e => ({
+        diagnosisId: e.diagnosisId,
+        diagnosisName: e.diagnosisName,
+        overallStatus: e.overallStatus,
+        unresolvedCriteria: e.criteria
+          .filter(c => c.status === 'unknown' || c.status === 'partial')
+          .map(c => ({
+            criterionId: c.criterionId,
+            code: c.code,
+            evidence: c.evidence?.en || '',
+            missingInformation: c.missingInformation?.en || ''
+          }))
+      }))
+      .filter(c => c.unresolvedCriteria.length > 0);
+
+    if (candidateSummaries.length === 0) {
+      return res.json({
+        stop: true,
+        stopReason: 'clarity_reached',
+        adaptiveQuestionCount,
+        questions: [],
+        context: {
+          en: "All mandatory diagnostic criteria evaluated with clarity. Proceeding to clinical report.",
+          ar: "تم تقييم جميع المعايير التشخيصية الإلزامية بوضوح. الجاري الانتقال إلى التقرير السريري."
+        }
+      });
+    }
+
+    // Combine already asked question IDs and keys present in answers
+    const excludedKeys = Array.from(new Set([
+      ...alreadyAskedQuestionIds,
+      ...Object.keys(answers)
+    ]));
+
+    // 5. Build Structured Gemini Prompt
     const prompt = `
-      You are an elite Subspecialized Headache & Migraine Neurologist.
-      Review the patient's comprehensive questionnaire responses according to ICHD-3 criteria.
+You are an AI Clinical Question Selection Assistant for an ICHD-3 headache diagnostic system.
 
-      CLINICAL TASK:
-      1. Analyze the presentation and identify the TOP TWO DIFFERENTIAL DIAGNOSTIC POSSIBILITIES (e.g., Migraine without Aura vs. Tension-Type Headache, Migraine with Aura vs. Secondary Headache / TIA, Menstrual Migraine vs. Medication Overuse Headache, Cluster Headache vs. Paroxysmal Hemicrania).
-      2. Formulate 2 to 4 highly targeted, clinical discriminatory follow-up questions in both English and Arabic. These questions must be designed to directly differentiate between the candidate possibilities and resolve any remaining ambiguity.
-      3. In the "context" field, clearly state the 2 diagnostic possibilities under consideration and explain why these specific follow-up questions are essential for a precise diagnosis.
+CRITICAL ARCHITECTURAL BOUNDARIES:
+1. The deterministic clinical rule engine is the SOLE SOURCE OF TRUTH.
+2. You MUST NOT determine whether an ICHD-3 diagnostic criterion is fulfilled.
+3. You MUST NOT declare a diagnosis or assign diagnostic confidence.
+4. You MUST NOT invent new ICHD-3 criteria or code labels.
+5. Your ONLY task is to select 1 targeted, patient-friendly follow-up question that directly resolves an unresolved criterion below.
+6. Do NOT ask any question that has already been asked or answered in the list of excluded keys.
+7. Present questions in a clear, accessible tone (do NOT mention technical labels like "Criterion C1" in patient question text).
+8. Every question MUST use a mappedAnswerKey from the approved allowlist: ${JSON.stringify(Object.keys(ALLOWED_MAPPED_ANSWER_KEYS))}.
 
-      Patient Clinical Questionnaire Data:
-      ${formattedAnswers}
+Candidate Diagnoses and Unresolved Criteria:
+${JSON.stringify(candidateSummaries, null, 2)}
 
-      Output Format (JSON ONLY):
-      {
-        "context": { 
-          "en": "Differential Possibilities: 1) [Possibility A] vs 2) [Possibility B]. Explanation of why further evaluation is needed...", 
-          "ar": "الاحتمالات التشخيصية التفريقية: ١) [الاحتمال الأول] مقابل ٢) [الاحتمال الثاني]. شرح مبررات الأسئلة المتابعة..." 
-        },
-        "questions": [
-          { 
-            "id": "q1", 
-            "question": { 
-              "en": "Discriminatory clinical question in English?", 
-              "ar": "سؤال سريري تفريقي باللغة العربية؟" 
-            } 
-          }
-        ]
-      }
-    `;
+Excluded Question IDs / Keys (DO NOT REPEAT):
+${JSON.stringify(excludedKeys, null, 2)}
+
+Output Format (JSON ONLY):
+{
+  "context": {
+    "en": "Short clinical rationale for the follow-up question...",
+    "ar": "المبرر السريري المباشر لسؤال المتابعة..."
+  },
+  "questions": [
+    {
+      "id": "adaptive_q_lifetime_attacks",
+      "question": {
+        "en": "Approximately how many separate headache attacks have you experienced in your lifetime?",
+        "ar": "كم عدد نوبات الصداع المنفصلة التي تعرضت لها طوال حياتك تقريباً؟"
+      },
+      "answerType": "single-choice",
+      "options": [
+        { "label": { "en": "5 or more attacks", "ar": "٥ نوبات أو أكثر" }, "value": ">=5" },
+        { "label": { "en": "Fewer than 5 attacks (1 to 4)", "ar": "أقل من ٥ نوبات (١ إلى ٤)" }, "value": "<5" }
+      ],
+      "targetDiagnosisIds": ["1.1"],
+      "targetCriterionIds": ["1.1_criterion_A"],
+      "mappedAnswerKey": "lifetime_headache_attacks",
+      "rationale": "Resolves ICHD-3 1.1 Criterion A requiring at least 5 lifetime attacks."
+    }
+  ]
+}
+`;
 
     const ai = getGeminiClient();
     const response = await ai.models.generateContent({
@@ -160,33 +432,110 @@ app.post('/api/generate-follow-up', async (req, res) => {
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
-        temperature: 0.3,
+        temperature: 0.2,
       },
     });
 
     const parsedData = parseJSONResponse(response.text || '{}');
-    res.json(parsedData);
+    let rawQuestions: FollowUpQuestion[] = Array.isArray(parsedData.questions) ? parsedData.questions : [];
+
+    // 6. Strict Server-Side Validation
+    let validatedQuestions = rawQuestions.filter(q => validateQuestion(q, candidateSummaries, excludedKeys));
+
+    // 7. Fallback if no valid questions returned from Gemini
+    if (validatedQuestions.length === 0) {
+      console.log('[Adaptive Engine] Gemini returned 0 valid questions matching strict rules. Invoking deterministic fallback...');
+      const fallback = getFallbackQuestion(candidateSummaries, excludedKeys);
+      if (fallback) {
+        validatedQuestions = [fallback];
+      }
+    }
+
+    if (validatedQuestions.length === 0) {
+      return res.json({
+        stop: true,
+        stopReason: 'clarity_reached',
+        adaptiveQuestionCount,
+        questions: [],
+        context: {
+          en: "No additional discriminatory questions needed.",
+          ar: "لا تلزم أسئلة تفريقية إضافية."
+        }
+      });
+    }
+
+    // Cap questions returned in this round to remainingSlots (and max 2 per round)
+    const maxAllowedInRound = Math.min(remainingSlots, 2);
+    const finalQuestions = validatedQuestions.slice(0, maxAllowedInRound);
+
+    return res.json({
+      stop: false,
+      adaptiveQuestionCount: adaptiveQuestionCount + finalQuestions.length,
+      context: parsedData.context || {
+        en: "Additional follow-up question to resolve diagnostic criteria.",
+        ar: "سؤال متابعة إضافي لاستيفاء المعايير التشخيصية."
+      },
+      questions: finalQuestions
+    });
+
   } catch (error: any) {
-    console.error('Error generating follow-up questions:', error);
+    console.error('Error in adaptive follow-up pipeline:', error);
     res.status(500).json({ error: error?.message || 'Failed to generate follow-up questions.' });
   }
 });
 
 app.post('/api/analyze-headache', async (req, res) => {
   try {
-    const { answers, visibleSections, followUpResponse, followUpAnswers } = req.body;
-    const formattedAnswers = formatAnswersForPrompt(answers, visibleSections);
+    const { answers, finalAnswers, visibleSections, followUpResponse, followUpAnswers } = req.body;
+
+    // Server-side safety merge for canonical final answer state
+    const canonicalFinalAnswers = {
+      ...(answers || {}),
+      ...(followUpAnswers || {}),
+      ...(finalAnswers || {})
+    };
+
+    const formattedAnswers = formatAnswersForPrompt(canonicalFinalAnswers, visibleSections);
+
+    // Run deterministic engine on canonical final answers
+    const engineResult = evaluateHeadacheAnswers(canonicalFinalAnswers);
 
     let formattedFollowUpAnswers = '';
     if (followUpResponse && Array.isArray(followUpResponse.questions)) {
       formattedFollowUpAnswers = followUpResponse.questions
-        .map((q: any) => `Q (${q.question?.en || ''}):\nResponse: ${followUpAnswers?.[q.id] || 'N/A'}`)
+        .map((q: any) => `Q (${q.question?.en || ''}):\nResponse: ${canonicalFinalAnswers?.[q.id] || followUpAnswers?.[q.id] || 'N/A'}`)
         .join('\n\n');
     }
 
+    const deterministicEngineSummary = JSON.stringify({
+      primaryCandidates: engineResult.primaryCandidates.map(c => ({
+        diagnosisId: c.diagnosisId,
+        diagnosisName: c.diagnosisName,
+        status: c.overallStatus,
+        fulfilledCount: c.fulfilledCriteriaCount,
+        totalCriteria: c.totalCriteriaCount
+      })),
+      redFlags: engineResult.redFlags.filter(r => r.status === 'present').map(r => r.nameEn),
+      allEvaluations: engineResult.evaluations.map(e => ({
+        diagnosisId: e.diagnosisId,
+        diagnosisName: e.diagnosisName,
+        overallStatus: e.overallStatus,
+        criteria: e.criteria.map(c => ({
+          code: c.code,
+          status: c.status,
+          evidence: c.evidence?.en
+        }))
+      }))
+    }, null, 2);
+
     const prompt = `
-      You are a Senior Subspecialist Headache Neurologist. Analyze the patient questionnaire and follow-up responses according to the International Classification of Headache Disorders (ICHD-3).
+      You are a Senior Subspecialist Headache Neurologist. Analyze the patient questionnaire, deterministic engine criteria evaluation, and follow-up responses according to the International Classification of Headache Disorders (ICHD-3).
       Provide a formal, highly detailed clinical consultation report.
+
+      CRITICAL RULE: The deterministic engine is the authoritative source for whether each ICHD-3 criterion is fulfilled. You MUST NOT change criterion statuses or overwrite the deterministic engine result.
+
+      DETERMINISTIC CLINICAL ENGINE EVALUATION (Source of Truth for ICHD-3 Criteria Fulfillment):
+      ${deterministicEngineSummary}
 
       Patient Questionnaire Data:
       ${formattedAnswers}
@@ -195,8 +544,8 @@ app.post('/api/analyze-headache', async (req, res) => {
       ${formattedFollowUpAnswers}
 
       Diagnostic Evaluation Requirements:
-      1. Primary & Secondary Differential Diagnostic Impression: Clearly state the primary diagnosis and secondary differential diagnosis considered (e.g., "Primary: Migraine with Typical Aura | Secondary Differential: Tension-Type Headache / Medication Overuse Headache").
-      2. Diagnostic Confidence: High, Medium, or Low, with clinical justification based on criteria fulfilled.
+      1. Primary & Secondary Differential Diagnostic Impression: Clearly state the primary diagnosis and secondary differential diagnosis considered, strictly incorporating the deterministic clinical engine results.
+      2. Diagnostic Confidence: High, Medium, or Low, with clinical justification based on criteria fulfilled in the deterministic engine.
       3. SNOOP10 Secondary Red Flag Audit: Detail any red flags (Thunderclap onset, Systemic symptoms, Neurological deficits, Positional CSF low/high pressure pattern, Valsalva trigger, Jaw claudication >50 years).
       4. Detailed Clinical Synthesis: Synthesize attack characteristics, pain quality, triggers (sleep, stress, food, weather, posture), prodrome/postdrome phases, allodynia, vestibular features, and disability scores (MIDAS & HIT-6).
       5. Evidence-based Recommendations & Next Evaluation Steps: Outline acute abortive strategies, preventive management considerations (lifestyle, pharmacotherapy, CGRP pathways), and any further diagnostic evaluations or neuroimaging needed if diagnostic uncertainty remains.

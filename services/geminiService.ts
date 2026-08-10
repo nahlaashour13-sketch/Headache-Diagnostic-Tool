@@ -1,13 +1,23 @@
 import { Answer, DiagnosisResult, Section, FollowUpResponse, FollowUpAnswers } from '../types';
 
-export const generateFollowUpQuestions = async (answers: Answer, sections: Section[]): Promise<FollowUpResponse> => {
+export const generateFollowUpQuestions = async (
+  answers: Answer, 
+  sections: Section[],
+  alreadyAskedQuestionIds: string[] = [],
+  adaptiveQuestionCount: number = 0
+): Promise<FollowUpResponse> => {
   try {
     const response = await fetch('/api/generate-follow-up', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ answers, visibleSections: sections }),
+      body: JSON.stringify({ 
+        answers, 
+        visibleSections: sections, 
+        alreadyAskedQuestionIds, 
+        adaptiveQuestionCount 
+      }),
     });
 
     if (!response.ok) {
@@ -19,7 +29,15 @@ export const generateFollowUpQuestions = async (answers: Answer, sections: Secti
     return data;
   } catch (error) {
     console.error("Error generating follow-up questions:", error);
-    throw new Error(error instanceof Error ? error.message : "Failed to generate follow-up questions.");
+    return {
+      questions: [],
+      stop: true,
+      stopReason: 'error',
+      context: {
+        en: "Adaptive questioning process encountered an error. Proceeding directly to clinical diagnostic summary.",
+        ar: "حدث خطأ أثناء عملية الأسئلة التكيفية. الجاري الانتقال مباشرة إلى الملخص التشخيصي السريري."
+      }
+    };
   }
 };
 
@@ -37,6 +55,7 @@ export const analyzeHeadacheData = async (
       },
       body: JSON.stringify({
         answers,
+        finalAnswers: answers,
         visibleSections: sections,
         followUpResponse,
         followUpAnswers,

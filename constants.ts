@@ -270,6 +270,18 @@ export const SECTIONS: Section[] = [
         placeholder: { en: 'E.g., 18', ar: 'مثال: 18' },
       },
       {
+        id: 'lifetime_headache_attacks',
+        sectionId: 'headache_basics',
+        question_text: { en: 'How many headache attacks have you experienced in your lifetime?', ar: 'كم عدد نوبات الصداع التي تعرضت لها في حياتك؟' },
+        type: 'single-choice',
+        symptom_category: 'lifetime_attacks',
+        options: [
+          { label: { en: 'Less than 5 attacks (1 to 4)', ar: 'أقل من 5 نوبات (1 إلى 4)' }, value: '1_to_4' },
+          { label: { en: 'At least 5 attacks or more', ar: '5 نوبات أو أكثر' }, value: '5_or_more' },
+          { label: { en: "I don't know / Not sure", ar: 'لا أعلم / غير متأكد' }, value: 'unknown' },
+        ],
+      },
+      {
         id: 'attack_progression',
         sectionId: 'headache_basics',
         question_text: { en: 'How has your headache pattern evolved over the past year?', ar: 'كيف تطور نمط الصداع لديك خلال العام الماضي؟' },
@@ -279,6 +291,7 @@ export const SECTIONS: Section[] = [
           { label: { en: 'Stable and predictable frequency for years', ar: 'مستقر ومنتظم بنفس التكرار منذ سنوات' }, value: 'stable' },
           { label: { en: 'Gradually becoming more frequent over recent months', ar: 'يزداد تكراره تدريجياً خلال الأشهر الأخيرة' }, value: 'gradually_increasing' },
           { label: { en: 'Sudden, recent onset or dramatic pattern change in recent weeks', ar: 'بداية مفاجئة أو تغير دراماتيكي في النمط خلال الأسابيع الأخيرة' }, value: 'sudden_change' },
+          { label: { en: "I don't know / Not sure", ar: 'لا أعلم / غير متأكد' }, value: 'unknown' },
         ]
       },
       {
@@ -312,6 +325,7 @@ export const SECTIONS: Section[] = [
           { label: { en: '30 minutes to 4 hours', ar: 'من 30 دقيقة إلى 4 ساعات' }, value: '30min-4hr' },
           { label: { en: '4 to 72 hours (1 to 3 days)', ar: 'من 4 إلى 72 ساعة (1 إلى 3 أيام)' }, value: '4-72hr' },
           { label: { en: 'More than 72 hours (>3 days continuously / status migrainosus)', ar: 'أكثر من 72 ساعة (أكثر من 3 أيام متواصلة)' }, value: '>72hr' },
+          { label: { en: "I don't know / Not sure", ar: 'لا أعلم / غير متأكد' }, value: 'unknown' },
         ],
         symptom_category: 'duration',
       },
@@ -326,6 +340,7 @@ export const SECTIONS: Section[] = [
           { label: { en: 'Stabbing, sharp, or "ice-pick" pain', ar: 'طعن أو حاد أو ألم شبيه بوخز الإبر' }, value: 'stabbing' },
           { label: { en: 'Burning or searing sensation', ar: 'حارق أو لافح' }, value: 'burning' },
           { label: { en: 'Dull ache / Constant heavy pressure', ar: 'ألم خفيف مستمر / ضغط ثقيل' }, value: 'dull' },
+          { label: { en: "I don't know / Not sure", ar: 'لا أعلم / غير متأكد' }, value: 'unknown' },
         ],
         symptom_category: 'quality',
       },
@@ -342,6 +357,7 @@ export const SECTIONS: Section[] = [
           { label: { en: 'Temples (one or both sides)', ar: 'الصدغين (جانب واحد أو كلاهما)' }, value: 'temporal' },
           { label: { en: 'Behind or around one eye (Periorbital)', ar: 'خلف أو حول عين واحدة' }, value: 'periorbital' },
           { label: { en: 'Back of the head (Occipital) or upper neck', ar: 'مؤخرة الرأس أو أعلى الرقبة' }, value: 'occipital' },
+          { label: { en: "I don't know / Not sure", ar: 'لا أعلم / غير متأكد' }, value: 'unknown' },
         ],
         symptom_category: 'location',
       },
@@ -370,6 +386,7 @@ export const SECTIONS: Section[] = [
           { label: { en: 'Need to lie down still in a dark, quiet room', ar: 'الحاجة الماسة للاستلقاء بلا حركة في غرفة مظلمة وهادئة' }, value: 'lie_down_dark' },
           { label: { en: 'Agitated, restless, pacing the floor, or rocking back and forth', ar: 'شعور بالقلق الشديد والحركة المستمرة أو المشي جيئة وذهاباً' }, value: 'restless_pacing' },
           { label: { en: 'Able to continue normal light daily activities without lying down', ar: 'القدرة على مواصلة الأنشطة الخفيفة العادية دون الحاجة للاستلقاء' }, value: 'continue_activity' },
+          { label: { en: "I don't know / Not sure", ar: 'لا أعلم / غير متأكد' }, value: 'unknown' },
         ]
       }
     ],
@@ -388,6 +405,7 @@ export const SECTIONS: Section[] = [
           { label: { en: 'No nausea or vomiting', ar: 'لا يوجد غثيان أو قيء' }, value: 'no' },
           { label: { en: 'Nausea only (feeling sick to stomach)', ar: 'غثيان فقط (شعور بالغثيان في المعدة)' }, value: 'nausea_only' },
           { label: { en: 'Vomiting (with or without nausea)', ar: 'قيء (مع أو بدون غثيان)' }, value: 'vomiting' },
+          { label: { en: "I don't know / Not sure", ar: 'لا أعلم / غير متأكد' }, value: 'unknown' },
         ],
         symptom_category: 'gastrointestinal',
       },
@@ -401,6 +419,7 @@ export const SECTIONS: Section[] = [
           { label: { en: 'Sensitivity to light only (prefer dark sunglasses/blinds)', ar: 'حساسية للضوء فقط (تفضيل النظارات المظلمة/إغلاق الستائر)' }, value: 'photophobia_only' },
           { label: { en: 'Sensitivity to sound only (prefer absolute quiet)', ar: 'حساسية للصوت فقط (تفضيل الهدوء التام)' }, value: 'phonophobia_only' },
           { label: { en: 'BOTH light AND sound sensitivity', ar: 'حساسية لكل من الضوء والصوت معاً' }, value: 'both' },
+          { label: { en: "I don't know / Not sure", ar: 'لا أعلم / غير متأكد' }, value: 'unknown' },
         ],
         symptom_category: 'sensory_sensitivity',
       },
@@ -470,6 +489,7 @@ export const SECTIONS: Section[] = [
           { label: { en: 'Fluid retention or increased urination frequency', ar: 'احتباس السوائل أو كثرة التبول' }, value: 'fluid_retention' },
           { label: { en: 'Extreme fatigue or mental sluggishness', ar: 'تعب شديد أو خمول ذهني' }, value: 'extreme_fatigue' },
           { label: { en: 'None / No noticeable warning signs', ar: 'لا توجد علامات تحذيرية ملحوظة' }, value: 'none' },
+          { label: { en: "I don't know / Not sure", ar: 'لا أعلم / غير متأكد' }, value: 'unknown' },
         ]
       },
       {
@@ -512,6 +532,19 @@ export const SECTIONS: Section[] = [
         dependsOn: { questionId: 'has_aura', expectedValue: 'yes' },
       },
       {
+        id: 'lifetime_aura_attacks',
+        sectionId: 'aura_symptoms',
+        question_text: { en: 'How many aura attacks have you experienced in your lifetime?', ar: 'كم عدد نوبات الأورة التي تعرضت لها في حياتك؟' },
+        type: 'single-choice',
+        symptom_category: 'lifetime_aura_attacks',
+        dependsOn: { questionId: 'has_aura', expectedValue: 'yes' },
+        options: [
+          { label: { en: '1 attack', ar: 'نوبة واحدة' }, value: '1' },
+          { label: { en: 'At least 2 attacks or more', ar: 'نوبتان أو أكثر' }, value: '2_or_more' },
+          { label: { en: "I don't know / Not sure", ar: 'لا أعلم / غير متأكد' }, value: 'unknown' },
+        ],
+      },
+      {
         id: 'aura_duration',
         sectionId: 'aura_symptoms',
         question_text: { en: 'How long do your aura symptoms typically last?', ar: 'كم من الوقت تستمر أعراض الأورة لديك عادةً؟' },
@@ -520,6 +553,7 @@ export const SECTIONS: Section[] = [
           { label: { en: 'Less than 5 minutes', ar: 'أقل من 5 دقائق' }, value: '<5min' },
           { label: { en: '5 to 60 minutes (standard ICHD-3 aura duration)', ar: 'من 5 إلى 60 دقيقة (المدة القياسية للأورة وفق ICHD-3)' }, value: '5-60min' },
           { label: { en: 'More than 60 minutes (prolonged aura)', ar: 'أكثر من 60 دقيقة (أورة ممتدة)' }, value: '>60min' },
+          { label: { en: "I don't know / Not sure", ar: 'لا أعلم / غير متأكد' }, value: 'unknown' },
         ],
         symptom_category: 'aura_duration',
         dependsOn: { questionId: 'has_aura', expectedValue: 'yes' },
@@ -533,6 +567,7 @@ export const SECTIONS: Section[] = [
           { label: { en: 'Aura occurs BEFORE the headache starts (usually within 60 min)', ar: 'تحدث الأورة قَبل بدء الصداع (عادةً خلال 60 دقيقة)' }, value: 'before' },
           { label: { en: 'Aura continues DURING the headache pain', ar: 'تستمر الأورة أثناء ألم الصداع' }, value: 'during' },
           { label: { en: 'Aura occurs WITHOUT any headache following (silent aura)', ar: 'تحدث الأورة دون حدوث أي صداع بعدها (أورة صامتة)' }, value: 'no_headache' },
+          { label: { en: "I don't know / Not sure", ar: 'لا أعلم / غير متأكد' }, value: 'unknown' },
         ],
         symptom_category: 'aura_headache_relation',
         dependsOn: { questionId: 'has_aura', expectedValue: 'yes' },
@@ -550,6 +585,7 @@ export const SECTIONS: Section[] = [
           { label: { en: 'Dizziness or lightheadedness', ar: 'دوخة أو خفة في الرأس' }, value: 'dizziness' },
           { label: { en: 'Feeling unusually refreshed or euphoric (rare)', ar: 'شعور غير عادي بالانتعاش أو النشوة' }, value: 'euphoria' },
           { label: { en: 'None / Immediate full recovery', ar: 'لا يوجد / تعافي كامل ومباشر' }, value: 'none' },
+          { label: { en: "I don't know / Not sure", ar: 'لا أعلم / غير متأكد' }, value: 'unknown' },
         ]
       }
     ],
@@ -573,6 +609,7 @@ export const SECTIONS: Section[] = [
           { label: { en: 'Constricted pupil in the affected eye (miosis)', ar: 'تضيق حدقة العين المأثورة' }, value: 'miosis' },
           { label: { en: 'Sense of restlessness or agitation (inability to sit still)', ar: 'شعور بالقلق الحركي والتململ (عدم القدرة على الجلوس)' }, value: 'agitation' },
           { label: { en: 'None of the above', ar: 'لا شيء مما سبق' }, value: 'none' },
+          { label: { en: "I don't know / Not sure", ar: 'لا أعلم / غير متأكد' }, value: 'unknown' },
         ]
       },
       {
@@ -676,6 +713,13 @@ export const SECTIONS: Section[] = [
             label: {
               en: 'Body position does not consistently affect my headache',
               ar: 'لا تؤثر وضعية الجسم بشكل مستمر على الصداع'
+            }
+          },
+          {
+            value: 'unknown',
+            label: {
+              en: "I don't know / Not sure",
+              ar: 'لا أعلم / غير متأكد'
             }
           }
         ]

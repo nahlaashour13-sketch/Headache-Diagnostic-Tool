@@ -18,6 +18,9 @@ const App: React.FC = () => {
   const [showWelcome, setShowWelcome] = useState(true);
   const [followUpResponse, setFollowUpResponse] = useState<FollowUpResponse | null>(null);
   const [followUpAnswers, setFollowUpAnswers] = useState<FollowUpAnswers>({});
+  const [askedQuestionIds, setAskedQuestionIds] = useState<string[]>([]);
+  const [adaptiveQuestionCount, setAdaptiveQuestionCount] = useState<number>(0);
+  const [allAdaptiveAnswers, setAllAdaptiveAnswers] = useState<Record<string, any>>({});
 
   const visibleSections = useMemo(() => {
     if (answers.gender_at_birth === 'male') {
@@ -121,17 +124,30 @@ const App: React.FC = () => {
   const handleInitialSubmit = async () => {
     setIsLoading(true);
     setError(null);
+    setAskedQuestionIds([]);
+    setAdaptiveQuestionCount(0);
+    setAllAdaptiveAnswers({});
+
     try {
-      const result = await generateFollowUpQuestions(answers, visibleSections);
-      if (result.questions && result.questions.length > 0) {
+      const result = await generateFollowUpQuestions(answers, visibleSections, [], 0);
+      if (result.questions && result.questions.length > 0 && !result.stop) {
         setFollowUpResponse(result);
         const initialFollowUpAnswers: FollowUpAnswers = {};
+        const initialAskedIds: string[] = [];
+
         result.questions.forEach(q => {
           initialFollowUpAnswers[q.id] = '';
+          initialAskedIds.push(q.id);
+          if (q.mappedAnswerKey) {
+            initialAskedIds.push(q.mappedAnswerKey);
+          }
         });
+
+        setAskedQuestionIds(initialAskedIds);
+        setAdaptiveQuestionCount(result.questions.length);
         setFollowUpAnswers(initialFollowUpAnswers);
       } else {
-        await handleFinalSubmit({ questions: [] }, {});
+        await handleFinalSubmit(answers, result, {});
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "An unknown error occurred while generating follow-up questions.");
@@ -141,7 +157,77 @@ const App: React.FC = () => {
     }
   };
 
+  const handleFollowUpSubmit = async () => {
+    if (!followUpResponse || !followUpResponse.questions) {
+      await handleFinalSubmit();
+      return;
+    }
+
+    setIsLoading(true);
+    setError(null);
+
+    // Collect new round adaptive answers
+    const newRoundAnswers: Record<string, any> = {};
+    followUpResponse.questions.forEach(q => {
+      const val = followUpAnswers[q.id];
+      if (val !== undefined && val !== null && String(val).trim() !== '') {
+        newRoundAnswers[q.id] = val;
+        if (q.mappedAnswerKey) {
+          newRoundAnswers[q.mappedAnswerKey] = val;
+        }
+      }
+    });
+
+    // Merge into cumulative history of all adaptive answers across rounds
+    const updatedAdaptiveHistory = { ...allAdaptiveAnswers, ...newRoundAnswers };
+    setAllAdaptiveAnswers(updatedAdaptiveHistory);
+
+    // Canonical final answers combining initial questionnaire answers + all adaptive history
+    const finalAnswersObj = { ...answers, ...updatedAdaptiveHistory };
+    setAnswers(finalAnswersObj);
+
+    try {
+      const currentAsked = Array.from(new Set([
+        ...askedQuestionIds,
+        ...followUpResponse.questions.map(q => q.id),
+        ...followUpResponse.questions.map(q => q.mappedAnswerKey).filter(Boolean) as string[]
+      ]));
+
+      const nextResult = await generateFollowUpQuestions(
+        finalAnswersObj, 
+        visibleSections, 
+        currentAsked, 
+        adaptiveQuestionCount
+      );
+
+      if (nextResult.stop || !nextResult.questions || nextResult.questions.length === 0) {
+        // Stopping condition met or no further questions needed
+        await handleFinalSubmit(finalAnswersObj, nextResult, followUpAnswers);
+      } else {
+        // Continue adaptive questioning loop with next targeted question
+        setFollowUpResponse(nextResult);
+        const newAskedIds = Array.from(new Set([
+          ...currentAsked,
+          ...nextResult.questions.map(q => q.id),
+          ...nextResult.questions.map(q => q.mappedAnswerKey).filter(Boolean) as string[]
+        ]));
+        setAskedQuestionIds(newAskedIds);
+        setAdaptiveQuestionCount(prev => prev + nextResult.questions.length);
+
+        const newFuAnswers: FollowUpAnswers = {};
+        nextResult.questions.forEach(q => { newFuAnswers[q.id] = ''; });
+        setFollowUpAnswers(newFuAnswers);
+      }
+    } catch (err) {
+      console.error("Adaptive loop error:", err);
+      await handleFinalSubmit(finalAnswersObj, followUpResponse, followUpAnswers);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const handleFinalSubmit = async (
+    currentFinalAnswers: Answer = { ...answers, ...allAdaptiveAnswers },
     fuResponse: FollowUpResponse = followUpResponse!, 
     fuAnswers: FollowUpAnswers = followUpAnswers
   ) => {
@@ -149,7 +235,7 @@ const App: React.FC = () => {
     setError(null);
     setDiagnosisResult(null);
     try {
-      const result = await analyzeHeadacheData(answers, visibleSections, fuResponse, fuAnswers);
+      const result = await analyzeHeadacheData(currentFinalAnswers, visibleSections, fuResponse, fuAnswers);
       setDiagnosisResult(result);
     } catch (err) {
       setError(err instanceof Error ? err.message : "An unknown error occurred during analysis.");
@@ -171,7 +257,7 @@ const App: React.FC = () => {
     if (diagnosisResult) {
        const reportData = {
         result: diagnosisResult,
-        answers: answers,
+        answers: { ...answers, ...allAdaptiveAnswers },
         sections: visibleSections,
         followUpResponse: followUpResponse,
         followUpAnswers: followUpAnswers
@@ -183,11 +269,14 @@ const App: React.FC = () => {
   const handleRestart = () => {
     setCurrentSectionIndex(0);
     setAnswers(INITIAL_ANSWERS);
+    setAllAdaptiveAnswers({});
     setDiagnosisResult(null);
     setError(null);
     setShowWelcome(true);
     setFollowUpResponse(null);
     setFollowUpAnswers({});
+    setAskedQuestionIds([]);
+    setAdaptiveQuestionCount(0);
   };
 
   if (showWelcome) {
@@ -270,14 +359,17 @@ const App: React.FC = () => {
   }
 
   if (followUpResponse && followUpResponse.questions.length > 0) {
-    // Fix: cast Object.values to string[] to resolve the 'unknown' type error on line 273
-    const allFollowUpQuestionsAnswered = (Object.values(followUpAnswers) as string[]).every(a => a.trim() !== '');
+    const allFollowUpQuestionsAnswered = followUpResponse.questions.every(q => {
+      const val = followUpAnswers[q.id];
+      return val !== undefined && val !== null && String(val).trim() !== '';
+    });
+
     return (
         <div className="min-h-screen bg-gradient-to-br from-slate-900 to-slate-700 flex flex-col items-center justify-center p-4 sm:p-6">
             <div className="bg-slate-800 p-6 sm:p-8 rounded-xl shadow-2xl w-full max-w-3xl">
                 <h1 className="text-3xl font-bold text-center text-white mb-2">
-                    Follow-up Questions
-                    <span className="block text-2xl mt-1" dir="rtl">أسئلة للمتابعة</span>
+                    Adaptive Clinical Follow-up Questions
+                    <span className="block text-2xl mt-1" dir="rtl">أسئلة المتابعة السريرية التكيفية</span>
                 </h1>
                 {followUpResponse.context ? (
                    <p className="text-md text-center text-blue-300 bg-slate-700 p-3 rounded-md mb-6">
@@ -286,36 +378,61 @@ const App: React.FC = () => {
                   </p>
                 ) : (
                   <p className="text-sm text-center text-slate-400 mb-6">
-                      For a more accurate analysis, please answer these additional questions generated by our AI.
-                      <span className="block mt-1" dir="rtl">للحصول على تحليل أكثر دقة، يرجى الإجابة على هذه الأسئلة الإضافية التي أنشأها الذكاء الاصطناعي لدينا.</span>
+                      To fulfill ICHD-3 diagnostic criteria deterministically, please answer the targeted clinical follow-up question below.
+                      <span className="block mt-1" dir="rtl">لاستيفاء المعايير التشخيصية بصورة مباشرة، يرجى الإجابة على سؤال المتابعة السريري المحدد أدناه.</span>
                   </p>
                 )}
                 
                 <div className="mt-8 space-y-6">
                     {followUpResponse.questions.map((q) => (
-                        <div key={q.id}>
-                            <label htmlFor={q.id} className="block text-md font-medium text-slate-200 mb-2">
+                        <div key={q.id} className="bg-slate-750 p-5 rounded-xl border border-slate-700">
+                            <label htmlFor={q.id} className="block text-md font-semibold text-slate-100 mb-3">
                                 {q.question.en}
-                                <span dir="rtl" className="block text-right">{q.question.ar}</span>
+                                <span dir="rtl" className="block text-right text-blue-200 mt-1">{q.question.ar}</span>
                             </label>
-                            <textarea
-                                id={q.id}
-                                value={followUpAnswers[q.id] || ''}
-                                onChange={(e) => handleFollowUpAnswerChange(q.id, e.target.value)}
-                                placeholder="Your detailed answer here..."
-                                rows={4}
-                                className="mt-1 block w-full px-3 py-2 bg-slate-700 border border-slate-600 rounded-md shadow-sm placeholder-slate-400 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm text-white"
-                            />
+
+                            {q.options && q.options.length > 0 ? (
+                              <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                {q.options.map(opt => {
+                                  const optVal = String(opt.value);
+                                  const isSelected = followUpAnswers[q.id] === optVal;
+                                  return (
+                                    <button
+                                      key={optVal}
+                                      type="button"
+                                      onClick={() => handleFollowUpAnswerChange(q.id, optVal)}
+                                      className={`p-3.5 rounded-lg text-left text-sm font-medium border transition duration-200 ${
+                                        isSelected
+                                          ? 'bg-blue-600 border-blue-400 text-white shadow-md ring-2 ring-blue-400'
+                                          : 'bg-slate-700 border-slate-600 text-slate-200 hover:bg-slate-600 hover:border-slate-500'
+                                      }`}
+                                    >
+                                      <div>{opt.label.en}</div>
+                                      <div dir="rtl" className="text-right text-xs mt-1 text-slate-300">{opt.label.ar}</div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              <textarea
+                                  id={q.id}
+                                  value={followUpAnswers[q.id] || ''}
+                                  onChange={(e) => handleFollowUpAnswerChange(q.id, e.target.value)}
+                                  placeholder="Your response here..."
+                                  rows={3}
+                                  className="mt-1 block w-full px-3 py-2 bg-slate-700 border border-slate-600 rounded-md shadow-sm placeholder-slate-400 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm text-white"
+                              />
+                            )}
                         </div>
                     ))}
                 </div>
                 <div className="mt-10 flex justify-end">
                     <button
-                        onClick={() => handleFinalSubmit()}
+                        onClick={handleFollowUpSubmit}
                         disabled={!allFollowUpQuestionsAnswered}
-                        className="bg-green-500 hover:bg-green-600 text-white font-semibold py-2 px-6 rounded-lg shadow-md transition duration-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="bg-green-500 hover:bg-green-600 text-white font-semibold py-2.5 px-6 rounded-lg shadow-md transition duration-300 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                        Submit Final Answers / إرسال الإجابات النهائية
+                        Submit Answers & Continue / إرسال الإجابات والمتابعة
                     </button>
                 </div>
             </div>

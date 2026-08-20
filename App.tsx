@@ -173,7 +173,11 @@ const App: React.FC = () => {
       if (val !== undefined && val !== null && String(val).trim() !== '') {
         newRoundAnswers[q.id] = val;
         if (q.mappedAnswerKey) {
-          newRoundAnswers[q.mappedAnswerKey] = val;
+          // Do NOT overwrite an existing baseline answer
+          const existingVal = answers[q.mappedAnswerKey];
+          if (existingVal === undefined || existingVal === null || existingVal === '') {
+            newRoundAnswers[q.mappedAnswerKey] = val;
+          }
         }
       }
     });
@@ -182,8 +186,8 @@ const App: React.FC = () => {
     const updatedAdaptiveHistory = { ...allAdaptiveAnswers, ...newRoundAnswers };
     setAllAdaptiveAnswers(updatedAdaptiveHistory);
 
-    // Canonical final answers combining initial questionnaire answers + all adaptive history
-    const finalAnswersObj = { ...answers, ...updatedAdaptiveHistory };
+    // Canonical final answers combining adaptive history with baseline answers (baseline answers ALWAYS take precedence)
+    const finalAnswersObj = { ...updatedAdaptiveHistory, ...answers };
     setAnswers(finalAnswersObj);
 
     try {

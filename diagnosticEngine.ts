@@ -1319,79 +1319,143 @@ function evaluateRedFlags(answers: Answer): RedFlagEvaluation[] {
   const redFlags: RedFlagEvaluation[] = [];
 
   // 1. Thunderclap Onset
-  const thunderclap = answers.thunderclap_onset as string | undefined;
+  const thunderclap = answers.thunderclap_onset !== undefined ? String(answers.thunderclap_onset).toLowerCase() : undefined;
+  const isThunderclapYes = thunderclap === 'yes' || thunderclap === 'true';
+  const isThunderclapNo = thunderclap === 'no' || thunderclap === 'false';
+
   redFlags.push({
     id: 'redflag_thunderclap',
     category: 'Thunderclap / Sudden Onset (<1 min)',
-    status: thunderclap === 'yes' ? 'present' : thunderclap === 'no' ? 'absent' : 'unknown',
+    status: isThunderclapYes ? 'present' : isThunderclapNo ? 'absent' : 'unknown',
     severity: 'high',
     rationale: {
-      en: thunderclap === 'yes' ? 'CRITICAL RED FLAG: Headache reaching maximum intensity in <1 minute (thunderclap onset). Urgent neuroimaging required to exclude subarachnoid hemorrhage or RCVS.' : thunderclap === 'no' ? 'No thunderclap onset reported.' : 'Thunderclap onset status unknown.',
-      ar: thunderclap === 'yes' ? 'علامة خطر حرجة: صداع وصل للشدة القصوى خلال أقل من دقيقة. يتطلب تصويراً عصبياً طارئاً لاستبعاد النزيف تحت العنكبوتي.' : thunderclap === 'no' ? 'لم يتم الإبلاغ عن بداية صاعقة مفاجئة.' : 'حالة البداية الصاعقة غير محددة.'
+      en: isThunderclapYes 
+        ? 'CRITICAL RED FLAG: Headache reaching maximum intensity in <1 minute (thunderclap onset). Urgent neuroimaging required to exclude subarachnoid hemorrhage or RCVS.' 
+        : isThunderclapNo 
+          ? 'Confirmed negative: Patient explicitly denies sudden-onset headache reaching peak intensity in <1 minute.' 
+          : 'Thunderclap onset status unknown (Patient response was Unknown / Not sure).',
+      ar: isThunderclapYes 
+        ? 'علامة خطر حرجة: صداع وصل للشدة القصوى خلال أقل من دقيقة. يتطلب تصويراً عصبياً طارئاً لاستبعاد النزيف تحت العنكبوتي.' 
+        : isThunderclapNo 
+          ? 'سلبي مؤكد: نفى المريض صراحة وجود صداع صاعق يصل لأقصى شدة خلال أقل من دقيقة.' 
+          : 'حالة البداية الصاعقة غير محددة (إجابة المريض: لا أعلم / غير متأكد).'
     }
   });
 
   // 2. Systemic Symptoms / History of Cancer
-  const systemic = answers.red_flag_systemic_symptoms as string | undefined;
+  const systemic = answers.red_flag_systemic_symptoms !== undefined ? String(answers.red_flag_systemic_symptoms).toLowerCase() : undefined;
+  const isSystemicYes = systemic === 'yes' || systemic === 'true';
+  const isSystemicNo = systemic === 'no' || systemic === 'false';
+
   redFlags.push({
     id: 'redflag_systemic',
     category: 'Systemic Symptoms / Immunosuppression / Cancer History',
-    status: systemic === 'yes' ? 'present' : systemic === 'no' ? 'absent' : 'unknown',
+    status: isSystemicYes ? 'present' : isSystemicNo ? 'absent' : 'unknown',
     severity: 'high',
     rationale: {
-      en: systemic === 'yes' ? 'RED FLAG: Presence of systemic symptoms (fever, weight loss) or history of malignancy/immunosuppression. Rule out intracranial infection or brain metastasis.' : systemic === 'no' ? 'No systemic symptoms or oncological red flags.' : 'Systemic symptoms status unknown.',
-      ar: systemic === 'yes' ? 'علامة خطر: وجود أعراض جهازية (حمى، فقدان وزن) أو تاريخ أورام/نقص مناعة. يتطلب استبعاد الانتان أو النقائل الدماغية.' : systemic === 'no' ? 'لا توجد أعراض جهازية أو علامات خطر أورام.' : 'حالة الأعراض الجهازية غير محددة.'
+      en: isSystemicYes 
+        ? 'RED FLAG: Presence of systemic symptoms (fever, weight loss) or history of malignancy/immunosuppression. Rule out intracranial infection or brain metastasis.' 
+        : isSystemicNo 
+          ? 'Confirmed negative: Patient explicitly denies fever, night sweats, unexplained weight loss, cancer history, or immunosuppression.' 
+          : 'Systemic symptoms status unknown (Patient response was Unknown / Not sure).',
+      ar: isSystemicYes 
+        ? 'علامة خطر: وجود أعراض جهازية (حمى، فقدان وزن) أو تاريخ أورام/نقص مناعة. يتطلب استبعاد الانتان أو النقائل الدماغية.' 
+        : isSystemicNo 
+          ? 'سلبي مؤكد: نفى المريض صراحة وجود حمى أو تعرق ليلي أو فقدان وزن أو تاريخ أورام أو نقص مناعة.' 
+          : 'حالة الأعراض الجهازية غير محددة (إجابة المريض: لا أعلم / غير متأكد).'
     }
   });
 
   // 3. Neurological Deficits
-  const neuroDeficit = answers.red_flag_neuro_deficits as string | undefined;
+  const neuroDeficit = answers.red_flag_neuro_deficits !== undefined ? String(answers.red_flag_neuro_deficits).toLowerCase() : undefined;
+  const isNeuroYes = neuroDeficit === 'yes' || neuroDeficit === 'true';
+  const isNeuroNo = neuroDeficit === 'no' || neuroDeficit === 'false';
+
   redFlags.push({
     id: 'redflag_neuro',
     category: 'Persistent Neurological Deficits',
-    status: neuroDeficit === 'yes' ? 'present' : neuroDeficit === 'no' ? 'absent' : 'unknown',
+    status: isNeuroYes ? 'present' : isNeuroNo ? 'absent' : 'unknown',
     severity: 'high',
     rationale: {
-      en: neuroDeficit === 'yes' ? 'RED FLAG: Persistent focal neurological deficit (weakness, vision loss, ataxia). Brain MRI/MRA mandatory.' : neuroDeficit === 'no' ? 'No persistent neurological deficits reported.' : 'Neurological deficit status unknown.',
-      ar: neuroDeficit === 'yes' ? 'علامة خطر: وجود عجز عصبي بؤري مستمر (ضعف، فقدان رؤية، اختلال اتزان). يتطلب رنين مغناطيسي للدماغ.' : neuroDeficit === 'no' ? 'لم يتم الإبلاغ عن عجز عصبي مستمر.' : 'حالة العجز العصبي غير محددة.'
+      en: isNeuroYes 
+        ? 'RED FLAG: Persistent focal neurological deficit (permanent weakness, facial droop, double vision, loss of vision, ataxia). Brain MRI/MRA mandatory.' 
+        : isNeuroNo 
+          ? 'Confirmed negative: Patient explicitly denies persistent, non-resolving neurological deficits.' 
+          : 'Neurological deficit status unknown (Patient response was Unknown / Not sure).',
+      ar: isNeuroYes 
+        ? 'علامة خطر: وجود عجز عصبي بؤري مستمر (ضعف دائم، ارتخاء بالوجه، رؤية مزدوجة، فقدان رؤية، اختلال اتزان). يتطلب رنين مغناطيسي للدماغ.' 
+        : isNeuroNo 
+          ? 'سلبي مؤكد: نفى المريض صراحة وجود عجز عصبي مستمر أو دائم.' 
+          : 'حالة العجز العصبي غير محددة (إجابة المريض: لا أعلم / غير متأكد).'
     }
   });
 
   // 4. Positional Impact (Low CSF vs High intracranial pressure)
-  const positional = answers.positional_headache_pattern as string | undefined;
+  const positional = answers.positional_headache_pattern !== undefined ? String(answers.positional_headache_pattern).toLowerCase() : undefined;
+  const isPositionalLow = positional === 'low_pressure_pattern';
+  const isPositionalHigh = positional === 'high_pressure_pattern';
+  const isPositionalPresent = isPositionalLow || isPositionalHigh;
+  const isPositionalAbsent = positional === 'none' || positional === 'cervicogenic_pattern';
+
   redFlags.push({
     id: 'redflag_positional',
     category: 'Positional CSF Pressure Pattern',
-    status: positional === 'low_pressure_pattern' || positional === 'high_pressure_pattern' ? 'present' : positional === 'none' || positional === 'cervicogenic_pattern' ? 'absent' : 'unknown',
+    status: isPositionalPresent ? 'present' : isPositionalAbsent ? 'absent' : 'unknown',
     severity: 'high',
     rationale: {
-      en: positional === 'low_pressure_pattern' ? 'RED FLAG: Orthostatic headache pattern (worse upright, relieved lying flat) suggests Spontaneous Intracranial Hypotension / CSF Leak.' : positional === 'high_pressure_pattern' ? 'RED FLAG: Headache worse lying flat or causing morning vomiting suggests Elevated Intracranial Pressure / Papilledema.' : positional === 'none' || positional === 'cervicogenic_pattern' ? 'No abnormal positional CSF pressure pattern.' : 'Positional headache pattern unknown.',
-      ar: positional === 'low_pressure_pattern' ? 'علامة خطر: نمط الانتصابي (يزداد عند الوقوف) يشير لانخفاض ضغط السائل النخاعي.' : positional === 'high_pressure_pattern' ? 'علامة خطر: يزداد سوءاً عند الاستلقاء أو يسبب قيء صباحي يشير لارتفاع الضغط داخل الجمجمة.' : positional === 'none' || positional === 'cervicogenic_pattern' ? 'لا يوجد نمط ضغط ووضعية غريب.' : 'نمط وضعية الرأس غير محدد.'
+      en: isPositionalLow 
+        ? 'RED FLAG: Orthostatic headache pattern (worsens upright, resolves lying flat) suggests Spontaneous Intracranial Hypotension / Low CSF pressure.' 
+        : isPositionalHigh 
+          ? 'RED FLAG: Headache worse lying flat, waking from sleep, or with morning vomiting suggests Elevated Intracranial Pressure / Papilledema.' 
+          : isPositionalAbsent 
+            ? 'Confirmed negative: Patient confirms headache is not exacerbated by upright/recumbent postural shifts (or is cervicogenic in nature).' 
+            : 'Unresolved / Unknown: Positional impact on headache is unknown (Patient answered Unknown / Not sure). Requires physician clarification to exclude CSF pressure abnormalities.',
+      ar: isPositionalLow 
+        ? 'علامة خطر: نمط الانتصابي (يزداد عند الوقوف ويزول بالاستلقاء) يشير لانخفاض ضغط السائل النخاعي.' 
+        : isPositionalHigh 
+          ? 'علامة خطر: يزداد سوءاً عند الاستلقاء أو يوقظ من النوم أو يسبب قيء صباحي يشير لارتفاع الضغط داخل الجمجمة.' 
+          : isPositionalAbsent 
+            ? 'سلبي مؤكد: أكد المريض عدم تأثر الصداع بتغيرات الوضعية الانتصابية/الاستلقاء.' 
+            : 'غير محسوم / غير محدد: تأثير الوضعية على الصداع غير معروف (إجابة المريض: لا أعلم / غير متأكد). يتطلب توضيحاً طبياً.'
     }
   });
 
   // 5. Valsalva / Cough / Exertion Trigger
-  const valsalva = answers.valsalva_cough_trigger as string | undefined;
+  const valsalva = answers.valsalva_cough_trigger !== undefined ? String(answers.valsalva_cough_trigger).toLowerCase() : undefined;
+  const isValsalvaYes = valsalva === 'yes' || valsalva === 'true';
+  const isValsalvaNo = valsalva === 'no' || valsalva === 'false';
+
   redFlags.push({
     id: 'redflag_valsalva',
     category: 'Valsalva / Cough / Exertional Trigger',
-    status: valsalva === 'yes' ? 'present' : valsalva === 'no' ? 'absent' : 'unknown',
+    status: isValsalvaYes ? 'present' : isValsalvaNo ? 'absent' : 'unknown',
     severity: 'medium',
     rationale: {
-      en: valsalva === 'yes' ? 'RED FLAG: Headache provoked by coughing, sneezing, straining, or heavy lifting. Brain MRI with craniocervical junction views recommended to exclude Chiari I malformation or posterior fossa lesion.' : valsalva === 'no' ? 'No Valsalva or exertional triggers.' : 'Valsalva trigger status unknown.',
-      ar: valsalva === 'yes' ? 'علامة خطر: صداع ينجم عن السعال أو العطس أو الحزق. يُوصى برنين مغناطيسي للدماغ لاستبعاد تشوه كياريا.' : valsalva === 'no' ? 'لا توجد محفزات بسبب الحزق أو السعال.' : 'حالة محفز السعال/الحزق غير محددة.'
+      en: isValsalvaYes 
+        ? 'RED FLAG: Headache sharply provoked by coughing, sneezing, straining, or heavy lifting. Brain MRI with craniocervical junction views recommended to exclude Chiari I malformation or posterior fossa lesion.' 
+        : isValsalvaNo 
+          ? 'Confirmed negative: Patient explicitly denies Valsalva or exertional triggers (coughing, straining, lifting).' 
+          : 'Valsalva trigger status unknown (Patient response was Unknown / Not sure).',
+      ar: isValsalvaYes 
+        ? 'علامة خطر: صداع ينجم بحادة عن السعال أو العطس أو الحزق أو رفع الأثقال. يُوصى برنين مغناطيسي للدماغ لاستبعاد تشوه كياريا أو آفات الحفرة الخلفية.' 
+        : isValsalvaNo 
+          ? 'سلبي مؤكد: نفى المريض صراحة وجود محفزات بسبب السعال أو العطس أو الحزق أو رفع الأثقال.' 
+          : 'حالة محفز السعال/الحزق غير محددة (إجابة المريض: لا أعلم / غير متأكد).'
     }
   });
 
   // 6. Giant Cell Arteritis (GCA) Screening (Age > 50 + Jaw claudication / Scalp tenderness)
   const age = answers.age !== undefined && answers.age !== null ? Number(answers.age) : undefined;
-  const jawClaudication = answers.red_flag_jaw_claudication as string | undefined;
+  const rawJaw = answers.red_flag_jaw_claudication !== undefined ? String(answers.red_flag_jaw_claudication).toLowerCase() : undefined;
+  const isJawYes = rawJaw === 'yes' || rawJaw === 'true';
+  const isJawNo = rawJaw === 'no' || rawJaw === 'false';
+  
   let gcaStatus: RedFlagEvaluation['status'] = 'unknown';
-  if (jawClaudication === 'yes') {
+  if (isJawYes) {
     gcaStatus = 'present';
   } else if (age !== undefined && age <= 50) {
     gcaStatus = 'absent';
-  } else if (jawClaudication === 'no') {
+  } else if (isJawNo) {
     gcaStatus = 'absent';
   } else {
     gcaStatus = 'unknown';
@@ -1403,8 +1467,16 @@ function evaluateRedFlags(answers: Answer): RedFlagEvaluation[] {
     status: gcaStatus,
     severity: 'high',
     rationale: {
-      en: jawClaudication === 'yes' ? 'URGENT RED FLAG: Jaw claudication or scalp tenderness in patient over age 50. High suspicion for Giant Cell (Temporal) Arteritis. Immediate ESR/CRP and temporal artery ultrasound/biopsy needed.' : gcaStatus === 'absent' ? 'No jaw claudication or temporal arteritis signs (or age <= 50).' : 'GCA screening status unknown (age > 50 without jaw claudication response).',
-      ar: jawClaudication === 'yes' ? 'علامة خطر عاجلة: ألم الفك عند المضغ أو إيلام فروة الرأس بعمر >٥٠. اشتباه عالٍ لالتهاب الشريان الصدغي. يجب فحص ESR/CRP فوراً.' : gcaStatus === 'absent' ? 'لا توجد علامات لالتهاب الشريان الصدغي (أو العمر <= ٥٠).' : 'حالة فحص التهاب الشريان الصدغي غير محددة.'
+      en: isJawYes 
+        ? 'URGENT RED FLAG: Jaw claudication, scalp tenderness, or sudden vision changes in patient over age 50. High suspicion for Giant Cell (Temporal) Arteritis. Immediate ESR/CRP and temporal artery ultrasound/biopsy needed.' 
+        : gcaStatus === 'absent' 
+          ? (age !== undefined && age <= 50 ? 'Confirmed negative / Not applicable: Patient age is <= 50 years.' : 'Confirmed negative: Patient over 50 explicitly denies jaw claudication, scalp tenderness, and sudden vision loss.') 
+          : 'GCA screening status unknown (Age > 50 without explicit negative jaw claudication response).',
+      ar: isJawYes 
+        ? 'علامة خطر عاجلة: ألم الفك عند المضغ أو إيلام فروة الرأس بعمر >٥٠. اشتباه عالٍ لالتهاب الشريان الصدغي. يجب فحص ESR/CRP فوراً.' 
+        : gcaStatus === 'absent' 
+          ? (age !== undefined && age <= 50 ? 'سلبي مؤكد / غير منطبق: عمر المريض ٥٠ سنة أو أقل.' : 'سلبي مؤكد: نفى المريض بعمر >٥٠ وجود ألم بالفك أو إيلام بالفروة أو فقدان بصر مفاجئ.') 
+          : 'حالة فحص التهاب الشريان الصدغي غير محددة (العمر >٥٠ دون إجابة مؤكدة).'
     }
   });
 
@@ -1413,6 +1485,8 @@ function evaluateRedFlags(answers: Answer): RedFlagEvaluation[] {
   let olderOnsetStatus: RedFlagEvaluation['status'] = 'unknown';
   if (age !== undefined && onsetAge !== undefined) {
     olderOnsetStatus = (age >= 50 && onsetAge >= 50) ? 'present' : 'absent';
+  } else if (age !== undefined && age < 50) {
+    olderOnsetStatus = 'absent';
   } else {
     olderOnsetStatus = 'unknown';
   }
@@ -1423,20 +1497,35 @@ function evaluateRedFlags(answers: Answer): RedFlagEvaluation[] {
     status: olderOnsetStatus,
     severity: 'medium',
     rationale: {
-      en: olderOnsetStatus === 'present' ? 'RED FLAG: Recurrent headache first started after age 50. Secondary headache etiology must be thoroughly investigated.' : olderOnsetStatus === 'absent' ? 'Headache onset occurred before age 50 or patient age is under 50.' : 'Onset age or current age unknown.',
-      ar: olderOnsetStatus === 'present' ? 'علامة خطر: بداية الصداع المتكرر بعد سن الخمسين. يجب فحص الأسباب الثانوية.' : olderOnsetStatus === 'absent' ? 'بدأ الصداع قبل سن الخمسين.' : 'عمر البداية أو العمر الحالي غير محدد.'
+      en: olderOnsetStatus === 'present' 
+        ? 'RED FLAG: Recurrent headache first started after age 50. Secondary headache etiology must be thoroughly investigated.' 
+        : olderOnsetStatus === 'absent' 
+          ? 'Confirmed negative: Headache onset occurred before age 50 or patient age is under 50.' 
+          : 'Onset age or current age unknown.',
+      ar: olderOnsetStatus === 'present' 
+        ? 'علامة خطر: بداية الصداع المتكرر بعد سن الخمسين. يجب فحص الأسباب الثانوية.' 
+        : olderOnsetStatus === 'absent' 
+          ? 'سلبي مؤكد: بدأ الصداع قبل سن الخمسين أو عمر المريض أقل من ٥٠.' 
+          : 'عمر البداية أو العمر الحالي غير محدد.'
     }
   });
 
   // 8. Motor Aura / Prolonged Aura
-  const motorAura = answers.aura_motor === 'yes';
-  const auraDuration = answers.aura_duration as string | undefined;
+  const rawHasAura = answers.has_aura !== undefined ? String(answers.has_aura).toLowerCase() : undefined;
+  const isAuraExplicitNo = rawHasAura === 'no' || rawHasAura === 'false' || rawHasAura === 'none';
+  const isAuraExplicitYes = rawHasAura === 'yes' || rawHasAura === 'true';
+
+  const rawMotor = answers.aura_motor !== undefined ? String(answers.aura_motor).toLowerCase() : undefined;
+  const isMotorYes = rawMotor === 'yes' || rawMotor === 'true';
+  const isMotorNo = rawMotor === 'no' || rawMotor === 'false';
+  const auraDuration = answers.aura_duration !== undefined ? String(answers.aura_duration).toLowerCase() : undefined;
+
   let motorAuraStatus: RedFlagEvaluation['status'] = 'unknown';
-  if (motorAura || auraDuration === '>60min') {
+  if (isMotorYes || auraDuration === '>60min') {
     motorAuraStatus = 'present';
-  } else if (answers.has_aura === 'no') {
+  } else if (isAuraExplicitNo) {
     motorAuraStatus = 'absent';
-  } else if (answers.has_aura === 'yes' && auraDuration !== undefined) {
+  } else if (isAuraExplicitYes && isMotorNo && (auraDuration === '<5min' || auraDuration === '5-60min')) {
     motorAuraStatus = 'absent';
   } else {
     motorAuraStatus = 'unknown';
@@ -1448,8 +1537,20 @@ function evaluateRedFlags(answers: Answer): RedFlagEvaluation[] {
     status: motorAuraStatus,
     severity: 'high',
     rationale: {
-      en: motorAura ? 'RED FLAG: True unilateral motor weakness aura reported (Hemiplegic Migraine candidate). Requires genetic and stroke screening.' : auraDuration === '>60min' ? 'RED FLAG: Aura duration exceeds 60 minutes (Prolonged aura / Persistent aura without infarction). Neuroimaging recommended.' : motorAuraStatus === 'absent' ? 'Aura features fall within standard non-motor, <60min guidelines.' : 'Motor aura and duration status unknown.',
-      ar: motorAura ? 'علامة خطر: أورة ضعف حركي أحادي الجانب (ضعف بالذراع/الساق). يتطلب فحص سكتة وتصويراً عصبياً.' : auraDuration === '>60min' ? 'علامة خطر: مدة الأورة تتجاوز ٦٠ دقيقة (أورة ممتدة).' : motorAuraStatus === 'absent' ? 'خصائص الأورة ضمن الحدود القياسية.' : 'حالة الأورة الحركية أو المدة غير محددة.'
+      en: isMotorYes 
+        ? 'RED FLAG: Unilateral motor weakness aura reported (Hemiplegic Migraine candidate vs TIA/stroke mimic). Requires genetic and stroke screening.' 
+        : auraDuration === '>60min' 
+          ? 'RED FLAG: Aura duration exceeds 60 minutes (Prolonged aura / Persistent aura without infarction). Neuroimaging recommended.' 
+          : motorAuraStatus === 'absent' 
+            ? 'Confirmed negative: No motor weakness aura reported and aura duration does not exceed 60 minutes (or aura explicitly denied).' 
+            : 'Motor aura and duration status unknown.',
+      ar: isMotorYes 
+        ? 'علامة خطر: أورة ضعف حركي أحادي الجانب. يتطلب فحص سكتة وتصويراً عصبياً.' 
+        : auraDuration === '>60min' 
+          ? 'علامة خطر: مدة الأورة تتجاوز ٦٠ دقيقة (أورة ممتدة).' 
+          : motorAuraStatus === 'absent' 
+            ? 'سلبي مؤكد: لا يوجد ضعف حركي ومدة الأورة لا تتجاوز ٦٠ دقيقة (أو الأورة منفية تماماً).' 
+            : 'حالة الأورة الحركية أو المدة غير محددة.'
     }
   });
 

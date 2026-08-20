@@ -85,6 +85,16 @@ const formatAnswersForPrompt = (answers: any, sections: any[]): string => {
               }
             }
             displayAnswer = labels;
+          } else if (question.type === 'yes-no') {
+            if (answerValue === 'yes' || answerValue === 'true' || answerValue === true) {
+              displayAnswer = 'Yes';
+            } else if (answerValue === 'no' || answerValue === 'false' || answerValue === false) {
+              displayAnswer = 'No';
+            } else if (answerValue === 'unknown') {
+              displayAnswer = "I don't know / Not sure (Unknown)";
+            } else {
+              displayAnswer = String(answerValue);
+            }
           } else if ((question.type === 'single-choice' || question.type === 'scale') && question.options) {
             const option = question.options.find((o: any) => o.value === answerValue);
             displayAnswer = option ? (option.label?.en || option.label) : String(answerValue);
@@ -536,11 +546,26 @@ app.post('/api/analyze-headache', async (req, res) => {
   try {
     const { answers, finalAnswers, visibleSections, followUpResponse, followUpAnswers } = req.body;
 
-    // Server-side safety merge for canonical final answer state
+    // Server-side safety merge: Baseline questionnaire answers ALWAYS take precedence as Source of Truth
+    const baselineAnswers = answers || {};
+    const followUpOnlyAnswers: Record<string, any> = {};
+    if (followUpAnswers) {
+      for (const [k, v] of Object.entries(followUpAnswers)) {
+        if (baselineAnswers[k] === undefined || baselineAnswers[k] === null || baselineAnswers[k] === '') {
+          followUpOnlyAnswers[k] = v;
+        }
+      }
+    }
+    if (finalAnswers) {
+      for (const [k, v] of Object.entries(finalAnswers)) {
+        if (baselineAnswers[k] === undefined || baselineAnswers[k] === null || baselineAnswers[k] === '') {
+          followUpOnlyAnswers[k] = v;
+        }
+      }
+    }
     const canonicalFinalAnswers = {
-      ...(answers || {}),
-      ...(followUpAnswers || {}),
-      ...(finalAnswers || {})
+      ...followUpOnlyAnswers,
+      ...baselineAnswers
     };
 
     const formattedAnswers = formatAnswersForPrompt(canonicalFinalAnswers, visibleSections);
@@ -555,6 +580,61 @@ app.post('/api/analyze-headache', async (req, res) => {
         .join('\n\n');
     }
 
+    // Build Structured Questionnaire Source-of-Truth summary
+    const rawHasAura = canonicalFinalAnswers.has_aura !== undefined ? String(canonicalFinalAnswers.has_aura).toLowerCase() : undefined;
+    const auraStatusStr = (rawHasAura === 'yes' || rawHasAura === 'true')
+      ? 'YES (Patient reports experiencing temporary neurological aura symptoms)'
+      : ((rawHasAura === 'no' || rawHasAura === 'false' || rawHasAura === 'none')
+        ? 'NO (Patient explicitly denies experiencing aura symptoms)'
+        : 'UNKNOWN (Patient answered Unknown / Not sure)');
+
+    const thunderclapVal = String(canonicalFinalAnswers.thunderclap_onset || '').toLowerCase();
+    const thunderclapStr = thunderclapVal === 'yes' ? 'YES (Confirmed Positive Red Flag: Instant peak onset)' :
+      (thunderclapVal === 'no' ? 'NO (Confirmed Negative: Denies instant peak onset)' : 'UNKNOWN / Unresolved');
+
+    const systemicVal = String(canonicalFinalAnswers.red_flag_systemic_symptoms || '').toLowerCase();
+    const systemicStr = systemicVal === 'yes' ? 'YES (Confirmed Positive Red Flag: Fever, weight loss, malignancy/immunosuppression)' :
+      (systemicVal === 'no' ? 'NO (Confirmed Negative: Denies fever, weight loss, malignancy, immunosuppression)' : 'UNKNOWN / Unresolved');
+
+    const neuroDeficitVal = String(canonicalFinalAnswers.red_flag_neuro_deficits || '').toLowerCase();
+    const neuroDeficitStr = neuroDeficitVal === 'yes' ? 'YES (Confirmed Positive Red Flag: Persistent focal neurological deficit)' :
+      (neuroDeficitVal === 'no' ? 'NO (Confirmed Negative: Denies persistent focal neurological deficits)' : 'UNKNOWN / Unresolved');
+
+    const positionalVal = String(canonicalFinalAnswers.positional_headache_pattern || '').toLowerCase();
+    const positionalStr = positionalVal === 'low_pressure_pattern' ? 'YES - Low CSF Pressure Pattern (Confirmed Positive Red Flag)' :
+      (positionalVal === 'high_pressure_pattern' ? 'YES - High Intracranial Pressure Pattern (Confirmed Positive Red Flag)' :
+      (positionalVal === 'none' || positionalVal === 'cervicogenic_pattern' ? 'NO (Confirmed Negative: No orthostatic or high pressure pattern)' : 'UNKNOWN / Unresolved'));
+
+    const valsalvaVal = String(canonicalFinalAnswers.valsalva_cough_trigger || '').toLowerCase();
+    const valsalvaStr = valsalvaVal === 'yes' ? 'YES (Confirmed Positive Red Flag: Triggered by cough, sneezing, Valsalva)' :
+      (valsalvaVal === 'no' ? 'NO (Confirmed Negative: Denies cough/straining/Valsalva triggers)' : 'UNKNOWN / Unresolved');
+
+    const ageNum = canonicalFinalAnswers.age !== undefined && canonicalFinalAnswers.age !== null ? Number(canonicalFinalAnswers.age) : undefined;
+    const rawJaw = String(canonicalFinalAnswers.red_flag_jaw_claudication || '').toLowerCase();
+    const jawStr = rawJaw === 'yes' ? 'YES (Confirmed Positive Red Flag: Jaw claudication / scalp tenderness)' :
+      (ageNum !== undefined && ageNum <= 50 ? 'NO / Not Applicable (Age <= 50, Confirmed Negative)' :
+      (rawJaw === 'no' ? 'NO (Confirmed Negative: Denies jaw claudication / scalp tenderness)' : 'UNKNOWN / Unresolved'));
+
+    const onsetAgeNum = canonicalFinalAnswers.headache_onset_age !== undefined && canonicalFinalAnswers.headache_onset_age !== null ? Number(canonicalFinalAnswers.headache_onset_age) : undefined;
+    const olderOnsetStr = (ageNum !== undefined && onsetAgeNum !== undefined && ageNum >= 50 && onsetAgeNum >= 50) ? 'YES (Confirmed Positive Red Flag: Onset >=50)' :
+      ((ageNum !== undefined && ageNum < 50) || (onsetAgeNum !== undefined && onsetAgeNum < 50) ? 'NO (Confirmed Negative)' : 'UNKNOWN / Unresolved');
+
+    const structuredSourceOfTruth = `
+================================================================================
+STRUCTURED QUESTIONNAIRE CLINICAL DATA — SOURCE OF TRUTH (MANDATORY & UNALTERABLE)
+Use these structured values exactly as provided. Do not infer, reinterpret, or replace them.
+================================================================================
+- General Neurological Aura (has_aura): ${auraStatusStr}
+- Thunderclap / Instant Peak Onset (thunderclap_onset): ${thunderclapStr}
+- Systemic Symptoms / Malignancy (red_flag_systemic_symptoms): ${systemicStr}
+- Persistent Neurological Deficits (red_flag_neuro_deficits): ${neuroDeficitStr}
+- Positional Headache Pattern (positional_headache_pattern): ${positionalStr}
+- Valsalva / Cough / Exertion Trigger (valsalva_cough_trigger): ${valsalvaStr}
+- Giant Cell Arteritis / Jaw Claudication (red_flag_jaw_claudication): ${jawStr}
+- Older Age of Onset >50 (headache_onset_age): ${olderOnsetStr}
+================================================================================
+`;
+
     const deterministicEngineSummary = JSON.stringify({
       primaryCandidates: engineResult.primaryCandidates.map(c => ({
         diagnosisId: c.diagnosisId,
@@ -563,7 +643,21 @@ app.post('/api/analyze-headache', async (req, res) => {
         fulfilledCount: c.fulfilledCriteriaCount,
         totalCriteria: c.totalCriteriaCount
       })),
-      redFlags: engineResult.redFlags.filter(r => r.status === 'present').map(r => r.nameEn),
+      redFlags: {
+        confirmedPositive: engineResult.redFlags.filter(r => r.status === 'present').map(r => ({
+          category: r.category,
+          severity: r.severity,
+          rationale: r.rationale.en
+        })),
+        confirmedNegative: engineResult.redFlags.filter(r => r.status === 'absent').map(r => ({
+          category: r.category,
+          rationale: r.rationale.en
+        })),
+        unresolvedUnknown: engineResult.redFlags.filter(r => r.status === 'unknown').map(r => ({
+          category: r.category,
+          rationale: r.rationale.en
+        }))
+      },
       allEvaluations: engineResult.evaluations.map(e => ({
         diagnosisId: e.diagnosisId,
         diagnosisName: e.diagnosisName,
@@ -580,7 +674,40 @@ app.post('/api/analyze-headache', async (req, res) => {
       You are a Senior Subspecialist Headache Neurologist. Analyze the patient questionnaire, deterministic engine criteria evaluation, and follow-up responses according to the International Classification of Headache Disorders (ICHD-3).
       Provide a formal, highly detailed clinical consultation report.
 
-      CRITICAL RULE: The deterministic engine is the authoritative source for whether each ICHD-3 criterion is fulfilled. You MUST NOT change criterion statuses or overwrite the deterministic engine result.
+      ${structuredSourceOfTruth}
+
+      MANDATORY CLINICAL CONSISTENCY RULES:
+
+      1. SOURCE OF TRUTH & HIERARCHY:
+         - The structured questionnaire answers and deterministic clinical engine are the ONLY authoritative sources for criterion status and red flag status.
+         - Strict Hierarchy: (1) Structured questionnaire answers (Source of Truth), (2) Deterministic diagnostic engine results, (3) AI-generated explanation.
+         - The AI must NEVER override, reinterpret, or alter a structured questionnaire answer.
+         - If the structured answer is Yes → treat as Yes.
+         - If the structured answer is No → treat as No.
+         - If the structured answer is Unknown → treat as Unknown.
+         - Do not infer a different value from narrative context or other questions.
+
+      2. GENERAL AURA CONSISTENCY RULES:
+         - General Aura (has_aura) structured value is: "${rawHasAura}".
+         - If Aura is "no": You MUST report that the patient explicitly denies experiencing aura symptoms (Aura: Negative / No). You must NOT report aura as Unknown or present.
+         - If Aura is "unknown": You MUST report that patient-reported aura status is Unknown / Unresolved.
+         - If Aura is "yes": You MUST report that patient reports experiencing aura symptoms.
+         - If Aura is "yes", but specific aura characteristics are incomplete, uncaptured, or Unknown, do NOT describe the aura as a confirmed typical neurological aura. Instead report that patient-reported aura symptoms are present but phenomenology requires detailed characterization.
+         - Do NOT invent or infer visual aura, sensory aura, speech/language aura, motor aura, typical aura duration, gradual spread/evolution, or timing relative to headache unless explicitly supported by patient answers.
+
+      3. RED-FLAG CONSISTENCY RULES:
+         - Systemic Symptoms: Must match structured value (${systemicStr}). If No → report as Confirmed Negative / No. Do NOT report as Unknown.
+         - Neurological Deficits: Must match structured value (${neuroDeficitStr}). If No → report as Confirmed Negative / No. Do NOT report as Unknown.
+         - Valsalva / Cough Trigger: Must match structured value (${valsalvaStr}). If No → report as Confirmed Negative / No. Do NOT report as Unknown.
+         - Positional Impact: Must match structured value (${positionalStr}). If No → report as Confirmed Negative / No.
+         - Thunderclap: Must match structured value (${thunderclapStr}). If No → report as Confirmed Negative / No.
+         - In the SNOOP10 Secondary Red Flag Audit and redFlagsFound array: List ONLY confirmed positive items under active red flag alerts. Confirmed negative items MUST be listed under Confirmed Negative Red Flags, NEVER as Unknown or Active alerts.
+
+      4. EXPLAINABILITY & TRACEABILITY:
+         - For every major diagnostic conclusion and red flag, explicitly distinguish:
+           * Positive evidence (from confirmed Yes answers)
+           * Negative evidence (from confirmed No answers)
+           * Unknown / missing evidence (from Unknown answers or uncaptured features)
 
       DETERMINISTIC CLINICAL ENGINE EVALUATION (Source of Truth for ICHD-3 Criteria Fulfillment):
       ${deterministicEngineSummary}
@@ -594,18 +721,18 @@ app.post('/api/analyze-headache', async (req, res) => {
       Diagnostic Evaluation Requirements:
       1. Primary & Secondary Differential Diagnostic Impression: Clearly state the primary diagnosis and secondary differential diagnosis considered, strictly incorporating the deterministic clinical engine results.
       2. Diagnostic Confidence: High, Medium, or Low, with clinical justification based on criteria fulfilled in the deterministic engine.
-      3. SNOOP10 Secondary Red Flag Audit: Detail any red flags (Thunderclap onset, Systemic symptoms, Neurological deficits, Positional CSF low/high pressure pattern, Valsalva trigger, Jaw claudication >50 years).
+      3. SNOOP10 Secondary Red Flag Audit: Detail any red flags distinguishing confirmed positive, confirmed negative, and unresolved/unknown items.
       4. Detailed Clinical Synthesis: Synthesize attack characteristics, pain quality, triggers (sleep, stress, food, weather, posture), prodrome/postdrome phases, allodynia, vestibular features, and disability scores (MIDAS & HIT-6).
-      5. Evidence-based Recommendations & Next Evaluation Steps: Outline acute abortive strategies, preventive management considerations (lifestyle, pharmacotherapy, CGRP pathways), and any further diagnostic evaluations or neuroimaging needed if diagnostic uncertainty remains.
+      5. Evidence-based Recommendations & Next Evaluation Steps: Outline acute abortive strategies, preventive management considerations, and any further diagnostic evaluations or neuroimaging needed if diagnostic uncertainty remains.
 
       Output Format (JSON ONLY):
       {
-        "interpretation": "Comprehensive medical consultation note synthesizing phenotype, differential diagnosis analysis, triggers, aura/prodrome, disability, and subtype...",
+        "interpretation": "Comprehensive medical consultation note synthesizing phenotype, differential diagnosis analysis, positive/negative/unknown evidence, triggers, aura/prodrome, disability, and subtype...",
         "potentialDiagnosis": "Primary Diagnosis Name (Secondary Differential: ...)",
         "confidence": "High / Medium / Low",
         "recommendations": "Detailed step-by-step clinical recommendations for acute treatment, preventive options, lifestyle modifications, and recommended specialist diagnostic workup...",
         "redFlagsFound": [
-          "List each identified red flag or 'No immediate red flags detected upon screening'"
+          "List items clearly indicating: (1) Confirmed Positive Red Flags (if any), (2) Confirmed Negative Red Flags, and (3) Unresolved/Unknown Red Flag Items (if any)"
         ],
         "scaleSummaries": {
           "MIDAS": "Summary score and disability grade (e.g., Grade IV - Severe Disability)...",
@@ -626,6 +753,68 @@ app.post('/api/analyze-headache', async (req, res) => {
     });
 
     const parsedData = parseJSONResponse(response.text || '{}');
+
+    // Deterministic Post-Generation Consistency Enforcement (Hierarchy: Structured Answers > Engine > AI)
+    const confirmedPositiveRedFlags = engineResult.redFlags.filter(r => r.status === 'present');
+    const confirmedNegativeRedFlags = engineResult.redFlags.filter(r => r.status === 'absent');
+    const unresolvedUnknownRedFlags = engineResult.redFlags.filter(r => r.status === 'unknown');
+
+    parsedData.redFlagsStructured = {
+      confirmedPositive: confirmedPositiveRedFlags,
+      confirmedNegative: confirmedNegativeRedFlags,
+      unresolvedUnknown: unresolvedUnknownRedFlags
+    };
+
+    // Ensure redFlagsFound strictly reflects deterministic engine categories
+    const deterministicRedFlagStrings: string[] = [];
+    if (confirmedPositiveRedFlags.length > 0) {
+      confirmedPositiveRedFlags.forEach(rf => {
+        deterministicRedFlagStrings.push(`[CONFIRMED POSITIVE ALERT] ${rf.category}: ${rf.rationale.en}`);
+      });
+    }
+    if (unresolvedUnknownRedFlags.length > 0) {
+      unresolvedUnknownRedFlags.forEach(rf => {
+        deterministicRedFlagStrings.push(`[UNRESOLVED / UNKNOWN] ${rf.category}: ${rf.rationale.en}`);
+      });
+    }
+    if (confirmedNegativeRedFlags.length > 0) {
+      confirmedNegativeRedFlags.forEach(rf => {
+        deterministicRedFlagStrings.push(`[CONFIRMED NEGATIVE] ${rf.category}: ${rf.rationale.en}`);
+      });
+    }
+    parsedData.redFlagsFound = deterministicRedFlagStrings;
+
+    // Consistency check on AI interpretation narrative
+    if (typeof parsedData.interpretation === 'string') {
+      let interp = parsedData.interpretation;
+
+      // Enforce Aura consistency
+      if (rawHasAura === 'no' || rawHasAura === 'false' || rawHasAura === 'none') {
+        interp = interp.replace(/patient-reported aura status is unknown/gi, 'patient-reported aura status is negative (patient explicitly denies aura)');
+        interp = interp.replace(/aura status is unknown/gi, 'patient explicitly denies aura symptoms (Aura: No)');
+        interp = interp.replace(/aura symptoms remain unknown/gi, 'patient explicitly denies aura symptoms');
+      } else if (rawHasAura === 'unknown') {
+        interp = interp.replace(/patient denies aura/gi, 'patient reports aura status as unknown / not sure');
+        interp = interp.replace(/aura is absent/gi, 'aura status is unknown / unresolved');
+      }
+
+      // Enforce Red Flags consistency
+      if (systemicVal === 'no' || systemicVal === 'false') {
+        interp = interp.replace(/systemic symptoms (?:are|remain|status is) unknown/gi, 'systemic symptoms are confirmed negative (no fever, weight loss, or cancer history)');
+      }
+      if (neuroDeficitVal === 'no' || neuroDeficitVal === 'false') {
+        interp = interp.replace(/neurological deficits (?:are|remain|status is) unknown/gi, 'persistent neurological deficits are confirmed negative');
+      }
+      if (valsalvaVal === 'no' || valsalvaVal === 'false') {
+        interp = interp.replace(/valsalva(?:.*?)trigger (?:is|remains|status is) unknown/gi, 'Valsalva and exertional triggers are confirmed negative');
+      }
+      if (positionalVal === 'none' || positionalVal === 'cervicogenic_pattern') {
+        interp = interp.replace(/positional (?:headache|pattern|impact) (?:is|remains|status is) unknown/gi, 'positional pattern is confirmed negative');
+      }
+
+      parsedData.interpretation = interp;
+    }
+
     res.json(parsedData);
   } catch (error: any) {
     console.error('Error analyzing headache data:', error);

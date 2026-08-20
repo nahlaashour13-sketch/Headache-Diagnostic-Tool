@@ -1,6 +1,7 @@
 
 import React from 'react';
 import { DiagnosisResult, Answer, Section, Question, MenstrualCycleTrackingAnswer, MenstrualCycleMonth, Localized, FollowUpResponse, FollowUpAnswers } from '../types';
+import { evaluateHeadacheDiagnostic } from '../diagnosticEngine';
 
 interface ResultsDisplayProps {
   result: DiagnosisResult;
@@ -122,6 +123,11 @@ export const ResultsDisplay: React.FC<ResultsDisplayProps> = ({ result, answers,
   const durationValue = answers.duration;
   const showFollowUpSection = followUpResponse && followUpResponse.questions.length > 0;
 
+  // Single deterministic source of truth for red flags
+  const engineResult = React.useMemo(() => evaluateHeadacheDiagnostic(answers), [answers]);
+  const confirmedPositive = engineResult.redFlags.filter(r => r.status === 'present');
+  const unresolvedUnknown = engineResult.redFlags.filter(r => r.status === 'unknown');
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-900 to-slate-700 py-8 px-4 sm:px-6 lg:px-8 text-white">
       <div className="max-w-3xl mx-auto bg-slate-800 shadow-2xl rounded-xl p-6 sm:p-10">
@@ -167,19 +173,74 @@ export const ResultsDisplay: React.FC<ResultsDisplayProps> = ({ result, answers,
             </div>
           )}
 
-          {result.redFlagsFound && result.redFlagsFound.length > 0 && (
-            <div className="bg-red-700 p-6 rounded-lg shadow-md">
+          {/* Red-Flag Screening Presentation Layer */}
+          {confirmedPositive.length > 0 ? (
+            <div className="bg-red-800/90 border border-red-600 p-6 rounded-lg shadow-md">
               <h2 className="text-2xl font-semibold text-yellow-300 mb-3">
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-6 h-6 inline-block mr-2 align-text-bottom">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-6 h-6 inline-block mr-2 align-text-bottom text-yellow-300">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z" />
                 </svg>
-                Important Considerations (Red Flags Noted)
-                 <span dir="rtl" className="block text-right">اعتبارات هامة (علامات الخطر الملحوظة)</span>
+                Alert: Clinical Red Flags Identified
+                <span dir="rtl" className="block text-right">تنبيه: تم تحديد علامات خطر سريرية</span>
               </h2>
-              <ul className="list-disc list-inside text-yellow-200 space-y-1">
-                {result.redFlagsFound.map((flag, index) => <li key={index}>{flag}</li>)}
+              <ul className="list-disc list-inside text-yellow-100 space-y-2">
+                {confirmedPositive.map(flag => (
+                  <li key={flag.id}>
+                    <strong className="text-white">{flag.category}:</strong> {flag.rationale.en}
+                    <span dir="rtl" className="block text-right text-yellow-200 mt-1">{flag.rationale.ar}</span>
+                  </li>
+                ))}
               </ul>
-               <p className="mt-3 text-yellow-100 text-sm">The presence of these items warrants discussion with a healthcare professional for further evaluation.</p>
+              {unresolvedUnknown.length > 0 && (
+                <div className="mt-4 pt-3 border-t border-red-600/60 text-xs text-yellow-100/90">
+                  <p><strong>Note on Unresolved Items:</strong> Additional red-flag questions ({unresolvedUnknown.map(f => f.category).join(', ')}) remain uncertain or unrecorded and require clinical clarification.</p>
+                </div>
+              )}
+              <p className="mt-4 text-yellow-200 text-sm font-medium">
+                The presence of confirmed red flags warrants prompt evaluation by a healthcare professional or emergency care to exclude secondary etiologies.
+                <span dir="rtl" className="block text-right mt-1">وجود علامات خطر مؤكدة يستدعي تقييماً عاجلاً من قبل أخصائي رعاية صحية أو طوارئ لاستبعاد الأسباب الثانوية.</span>
+              </p>
+            </div>
+          ) : unresolvedUnknown.length > 0 ? (
+            <div className="bg-slate-750 border border-slate-600 p-6 rounded-lg shadow-md">
+              <h2 className="text-xl font-semibold text-slate-200 mb-2">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5 inline-block mr-2 align-text-bottom text-blue-400">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="m11.25 11.25.041-.02a.75.75 0 0 1 1.063.852l-.708 2.836a.75.75 0 0 0 1.063.853l.041-.021M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9-3.75h.008v.008H12V8.25Z" />
+                </svg>
+                Red-Flag Screening: Incomplete
+                <span dir="rtl" className="block text-right">فحص علامات الخطر: غير مكتمل</span>
+              </h2>
+              <p className="text-slate-300 text-sm">
+                Some red-flag questions remain unresolved and require clarification.
+                <span dir="rtl" className="block text-right mt-1 text-slate-400">بعض أسئلة علامات الخطر لم تتم الإجابة عليها أو غير مؤكدة وتتطلب توضيحاً.</span>
+              </p>
+              <div className="mt-3 pt-3 border-t border-slate-700">
+                <p className="text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
+                  Unresolved / Uncertain Items / بنود غير محسومة أو غير مؤكدة:
+                </p>
+                <ul className="list-disc list-inside text-slate-300 space-y-1 text-sm">
+                  {unresolvedUnknown.map(flag => (
+                    <li key={flag.id}>
+                      <span className="font-medium text-slate-200">{flag.category}:</span> {flag.rationale.en}
+                      <span dir="rtl" className="block text-right text-slate-400 text-xs mt-0.5">{flag.rationale.ar}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          ) : (
+            <div className="bg-slate-750 border border-slate-600 p-5 rounded-lg shadow-md">
+              <h2 className="text-lg font-semibold text-green-400 mb-1">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5 inline-block mr-2 align-text-bottom text-green-400">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+                </svg>
+                Red-Flag Screening: No positive red flags identified.
+                <span dir="rtl" className="block text-right">فحص علامات الخطر: لم يتم تحديد أي علامات خطر إيجابية.</span>
+              </h2>
+              <p className="text-slate-300 text-sm mt-1">
+                All evaluated secondary headache red-flag criteria were confirmed negative based on your responses.
+                <span dir="rtl" className="block text-right mt-0.5 text-slate-400">تم تأكيد سلبية جميع معايير علامات الخطر الثانوية للصداع التي تم تقييمها بناءً على إجاباتك.</span>
+              </p>
             </div>
           )}
 

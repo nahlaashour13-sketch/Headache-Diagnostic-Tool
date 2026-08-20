@@ -1,4 +1,5 @@
 import { DiagnosisResult, Answer, Section, Question, MenstrualCycleTrackingAnswer, MenstrualCycleMonth, FollowUpResponse, FollowUpAnswers, Localized } from '../types';
+import { evaluateHeadacheDiagnostic } from '../diagnosticEngine';
 
 /**
  * Professional Bilingual Medical Report Generator
@@ -85,6 +86,11 @@ export const generatePDFReport = async (
     const caseId = `HDA-${Date.now().toString().slice(-6)}`;
     const dateStr = new Date().toLocaleDateString('en-GB');
 
+    // Single deterministic source of truth for red flags
+    const engineResult = evaluateHeadacheDiagnostic(answers);
+    const confirmedPositive = engineResult.redFlags.filter(r => r.status === 'present');
+    const unresolvedUnknown = engineResult.redFlags.filter(r => r.status === 'unknown');
+
     // Medical Report Template
     const reportHtml = `
         <div style="padding: 50px; font-family: 'Tinos', 'Amiri', serif; line-height: 1.6; background-color: white;">
@@ -126,19 +132,47 @@ export const generatePDFReport = async (
 
             <!-- 4. Clinical Findings -->
             <div style="margin-bottom: 30px;">
-                <h2 style="font-size: 16pt; margin: 0 0 10px 0; font-weight: bold; border-bottom: 1px solid #ccc;">4. Clinical Findings / النتائج السريرية</h2>
+                <h2 style="font-size: 16pt; margin: 0 0 10px 0; font-weight: bold; border-bottom: 1px solid #ccc;">4. Clinical Findings & Red-Flag Screening / النتائج السريرية وفحص علامات الخطر</h2>
                 <div style="font-size: 13pt; text-align: justify; margin-bottom: 15px;">
                     Patient presents with a frequency of ${answers.headache_frequency || 0} headache days per month. 
                     Typical intensity is rated at ${answers.severity_vas || 0}/10 on the VAS scale.
                 </div>
-                ${result.redFlagsFound && result.redFlagsFound.length > 0 ? `
-                    <div style="color: #c00; border: 1px solid #c00; padding: 10px; background: #fff5f5;">
-                        <strong style="font-size: 13pt;">Alert: Clinical Red Flags Found / تنبيه: علامات خطر</strong>
-                        <ul style="margin: 5px 0 0 20px; font-size: 12pt;">
-                            ${result.redFlagsFound.map(f => `<li>${f}</li>`).join('')}
+                ${confirmedPositive.length > 0 ? `
+                    <div style="color: #900; border: 1.5px solid #d32f2f; padding: 12px; background: #fff5f5; border-radius: 4px;">
+                        <strong style="font-size: 13pt;">Alert: Clinical Red Flags Identified / تنبيه: تم تحديد علامات خطر سريرية</strong>
+                        <ul style="margin: 8px 0 0 20px; font-size: 12pt; line-height: 1.5;">
+                            ${confirmedPositive.map(f => `<li><strong>${f.category}:</strong> ${f.rationale.en}<div dir="rtl" style="font-size: 11pt; color: #700; margin-top: 2px;">${f.rationale.ar}</div></li>`).join('')}
                         </ul>
+                        ${unresolvedUnknown.length > 0 ? `
+                            <div style="margin-top: 8px; font-size: 11pt; color: #800; border-top: 1px solid #ffcdd2; padding-top: 6px;">
+                                <strong>Note:</strong> Additional questions remain unresolved (${unresolvedUnknown.map(f => f.category).join(', ')}).
+                            </div>
+                        ` : ''}
+                        <p style="margin: 8px 0 0 0; font-size: 11pt; color: #900;">Prompt medical or neurological evaluation is recommended to investigate secondary headache causes.</p>
                     </div>
-                ` : '<p style="font-size: 13pt;">No immediate clinical red flags identified.</p>'}
+                ` : (unresolvedUnknown.length > 0 ? `
+                    <div style="border: 1px solid #ccd0d5; padding: 12px; background: #f8f9fa; border-radius: 4px;">
+                        <strong style="font-size: 13pt; color: #333;">Red-Flag Screening: Incomplete / فحص علامات الخطر: غير مكتمل</strong>
+                        <p style="margin: 5px 0; font-size: 12pt; color: #444;">
+                            Some red-flag questions remain unresolved and require clarification.
+                            <br/><span dir="rtl" style="display:block; font-size: 11pt; color: #555; margin-top: 2px;">بعض أسئلة علامات الخطر لا تزال غير محسومة وتتطلب توضيحاً.</span>
+                        </p>
+                        <div style="margin-top: 8px; font-size: 11pt;">
+                            <strong style="color: #444;">Unresolved / Uncertain Items:</strong>
+                            <ul style="margin: 4px 0 0 20px; color: #555;">
+                                ${unresolvedUnknown.map(f => `<li><strong>${f.category}:</strong> ${f.rationale.en}</li>`).join('')}
+                            </ul>
+                        </div>
+                    </div>
+                ` : `
+                    <div style="border: 1px solid #e0e0e0; padding: 12px; background: #fcfcfc; border-radius: 4px;">
+                        <strong style="font-size: 13pt; color: #2e7d32;">Red-Flag Screening: No positive red flags identified / فحص علامات الخطر: لم يتم تحديد أي علامات خطر</strong>
+                        <p style="margin: 5px 0 0 0; font-size: 12pt; color: #333;">
+                            All evaluated secondary headache red-flag criteria were confirmed negative based on patient responses.
+                            <br/><span dir="rtl" style="display:block; font-size: 11pt; color: #555; margin-top: 2px;">تم تأكيد سلبية جميع معايير علامات الخطر الثانوية المفحوصة بناءً على إجابات المريض.</span>
+                        </p>
+                    </div>
+                `)}
             </div>
 
             <!-- 5. AI-Based Interpretation -->

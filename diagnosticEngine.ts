@@ -119,6 +119,47 @@ export function buildNormalizedClinicalState(canonicalAnswers: Answer): Normaliz
     motorAuraState = 'NO';
   }
 
+  // Structured ICHD-3 Aura Criterion C features
+  const rawGradual = canonicalAnswers.auraGradualSpread !== undefined ? String(canonicalAnswers.auraGradualSpread).toLowerCase() : canonicalAnswers.aura_gradual_spread !== undefined ? String(canonicalAnswers.aura_gradual_spread).toLowerCase() : undefined;
+  let auraGradualSpread: 'YES' | 'NO' | 'UNKNOWN' | undefined = undefined;
+  if (rawGradual === 'yes' || rawGradual === 'true' || canonicalAnswers.auraGradualSpread === true) {
+    auraGradualSpread = 'YES';
+  } else if (rawGradual === 'no' || rawGradual === 'false' || canonicalAnswers.auraGradualSpread === false) {
+    auraGradualSpread = 'NO';
+  } else if (rawGradual === 'unknown') {
+    auraGradualSpread = 'UNKNOWN';
+  }
+
+  const rawSuccessive = canonicalAnswers.auraSuccessiveSymptoms !== undefined ? String(canonicalAnswers.auraSuccessiveSymptoms).toLowerCase() : canonicalAnswers.aura_successive_symptoms !== undefined ? String(canonicalAnswers.aura_successive_symptoms).toLowerCase() : undefined;
+  let auraSuccessiveSymptoms: 'YES' | 'NO' | 'UNKNOWN' | undefined = undefined;
+  if (rawSuccessive === 'yes' || rawSuccessive === 'true' || canonicalAnswers.auraSuccessiveSymptoms === true) {
+    auraSuccessiveSymptoms = 'YES';
+  } else if (rawSuccessive === 'no' || rawSuccessive === 'false' || canonicalAnswers.auraSuccessiveSymptoms === false) {
+    auraSuccessiveSymptoms = 'NO';
+  } else if (rawSuccessive === 'unknown') {
+    auraSuccessiveSymptoms = 'UNKNOWN';
+  }
+
+  const rawPositive = canonicalAnswers.auraPositiveSymptom !== undefined ? String(canonicalAnswers.auraPositiveSymptom).toLowerCase() : canonicalAnswers.aura_positive_symptom !== undefined ? String(canonicalAnswers.aura_positive_symptom).toLowerCase() : undefined;
+  let auraPositiveSymptom: 'YES' | 'NO' | 'UNKNOWN' | undefined = undefined;
+  if (rawPositive === 'yes' || rawPositive === 'true' || canonicalAnswers.auraPositiveSymptom === true) {
+    auraPositiveSymptom = 'YES';
+  } else if (rawPositive === 'no' || rawPositive === 'false' || canonicalAnswers.auraPositiveSymptom === false) {
+    auraPositiveSymptom = 'NO';
+  } else if (rawPositive === 'unknown') {
+    auraPositiveSymptom = 'UNKNOWN';
+  }
+
+  const rawUnilateral = canonicalAnswers.auraUnilateralSymptom !== undefined ? String(canonicalAnswers.auraUnilateralSymptom).toLowerCase() : canonicalAnswers.aura_unilateral_symptom !== undefined ? String(canonicalAnswers.aura_unilateral_symptom).toLowerCase() : undefined;
+  let auraUnilateralSymptom: 'YES' | 'NO' | 'UNKNOWN' | undefined = undefined;
+  if (rawUnilateral === 'yes' || rawUnilateral === 'true' || canonicalAnswers.auraUnilateralSymptom === true) {
+    auraUnilateralSymptom = 'YES';
+  } else if (rawUnilateral === 'no' || rawUnilateral === 'false' || canonicalAnswers.auraUnilateralSymptom === false) {
+    auraUnilateralSymptom = 'NO';
+  } else if (rawUnilateral === 'unknown') {
+    auraUnilateralSymptom = 'UNKNOWN';
+  }
+
   const snoop10: Snoop10StructuredState = {
     thunderclap: thunderclapState,
     systemicSymptoms: systemicState,
@@ -132,6 +173,10 @@ export function buildNormalizedClinicalState(canonicalAnswers: Answer): Normaliz
 
   return {
     aura: auraState,
+    auraGradualSpread,
+    auraSuccessiveSymptoms,
+    auraPositiveSymptom,
+    auraUnilateralSymptom,
     snoop10,
     thunderclap: thunderclapState,
     systemicSymptoms: systemicState,
@@ -846,15 +891,32 @@ function evaluateMigraineWithAura(answers: Answer): DiagnosticEvaluation {
   });
 
   // Criterion C: At least 3 of the 6 aura characteristics:
-  // 1. Gradual spread >= 5 min (UNCAPTURED in questionnaire)
-  // 2. Successive symptoms (UNCAPTURED in questionnaire)
+  // 1. Gradual spread >= 5 min (CAPTURED by auraGradualSpread)
+  // 2. Successive symptoms (CAPTURED by auraSuccessiveSymptoms)
   // 3. Duration 5-60 min (CAPTURED by aura_duration)
-  // 4. Unilateral aura symptom (CAPTURED ONLY for motor weakness in question text; UNCAPTURED for visual/sensory)
-  // 5. Positive aura symptom (UNCAPTURED in questionnaire; do not infer from visual/sensory presence)
+  // 4. Unilateral aura symptom (CAPTURED by auraUnilateralSymptom or motor weakness in question text)
+  // 5. Positive aura symptom (CAPTURED by auraPositiveSymptom)
   // 6. Accompanied or followed within 60 min by headache (CAPTURED by aura_headache_timing)
 
-  let spreadState: 'true' | 'false' | 'unknown' = 'unknown'; // Uncaptured
-  let successiveState: 'true' | 'false' | 'unknown' = 'unknown'; // Uncaptured
+  const rawSpread = answers.auraGradualSpread !== undefined ? String(answers.auraGradualSpread).toLowerCase() : answers.aura_gradual_spread !== undefined ? String(answers.aura_gradual_spread).toLowerCase() : undefined;
+  let spreadState: 'true' | 'false' | 'unknown' = 'unknown';
+  if (rawSpread === 'yes' || rawSpread === 'true' || answers.auraGradualSpread === true) {
+    spreadState = 'true';
+  } else if (rawSpread === 'no' || rawSpread === 'false' || answers.auraGradualSpread === false) {
+    spreadState = 'false';
+  } else if (rawSpread === 'unknown') {
+    spreadState = 'unknown';
+  }
+
+  const rawSuccessive = answers.auraSuccessiveSymptoms !== undefined ? String(answers.auraSuccessiveSymptoms).toLowerCase() : answers.aura_successive_symptoms !== undefined ? String(answers.aura_successive_symptoms).toLowerCase() : undefined;
+  let successiveState: 'true' | 'false' | 'unknown' = 'unknown';
+  if (rawSuccessive === 'yes' || rawSuccessive === 'true' || answers.auraSuccessiveSymptoms === true) {
+    successiveState = 'true';
+  } else if (rawSuccessive === 'no' || rawSuccessive === 'false' || answers.auraSuccessiveSymptoms === false) {
+    successiveState = 'false';
+  } else if (rawSuccessive === 'unknown') {
+    successiveState = 'unknown';
+  }
 
   let durationState: 'true' | 'false' | 'unknown' = 'unknown';
   if (auraDuration === '5-60min') {
@@ -863,15 +925,25 @@ function evaluateMigraineWithAura(answers: Answer): DiagnosticEvaluation {
     durationState = 'false';
   }
 
+  const rawUnilateral = answers.auraUnilateralSymptom !== undefined ? String(answers.auraUnilateralSymptom).toLowerCase() : answers.aura_unilateral_symptom !== undefined ? String(answers.aura_unilateral_symptom).toLowerCase() : undefined;
   let unilateralAuraState: 'true' | 'false' | 'unknown' = 'unknown';
-  if (auraMotor) {
-    unilateralAuraState = 'true'; // Motor weakness question specifies "on one side of the body"
-  } else {
-    // DO NOT infer unilateral aura from visual or sensory aura presence
+  if (rawUnilateral === 'yes' || rawUnilateral === 'true' || answers.auraUnilateralSymptom === true || auraMotor) {
+    unilateralAuraState = 'true';
+  } else if (rawUnilateral === 'no' || rawUnilateral === 'false' || answers.auraUnilateralSymptom === false) {
+    unilateralAuraState = 'false';
+  } else if (rawUnilateral === 'unknown') {
     unilateralAuraState = 'unknown';
   }
 
-  let positiveAuraState: 'true' | 'false' | 'unknown' = 'unknown'; // Uncaptured (do not infer from visual/sensory)
+  const rawPositive = answers.auraPositiveSymptom !== undefined ? String(answers.auraPositiveSymptom).toLowerCase() : answers.aura_positive_symptom !== undefined ? String(answers.aura_positive_symptom).toLowerCase() : undefined;
+  let positiveAuraState: 'true' | 'false' | 'unknown' = 'unknown';
+  if (rawPositive === 'yes' || rawPositive === 'true' || answers.auraPositiveSymptom === true) {
+    positiveAuraState = 'true';
+  } else if (rawPositive === 'no' || rawPositive === 'false' || answers.auraPositiveSymptom === false) {
+    positiveAuraState = 'false';
+  } else if (rawPositive === 'unknown') {
+    positiveAuraState = 'unknown';
+  }
 
   let timingState: 'true' | 'false' | 'unknown' = 'unknown';
   if (auraTiming === 'before' || auraTiming === 'during') {
@@ -881,12 +953,12 @@ function evaluateMigraineWithAura(answers: Answer): DiagnosticEvaluation {
   }
 
   const cCharacteristics = [
-    { nameEn: 'At least 1 aura symptom spreads gradually over >=5 min', nameAr: 'عرض أورة واحد على الأقل ينتشر تدريجياً خلال >=٥ دقائق', state: spreadState, captured: false },
-    { nameEn: '2 or more aura symptoms occur in succession', nameAr: 'عرضان أو أكثر للأورة يحدثان بالتتابع', state: successiveState, captured: false },
-    { nameEn: 'Each individual aura symptom lasts 5-60 minutes', nameAr: 'كل عرض أورة يستمر بين ٥ إلى ٦٠ دقيقة', state: durationState, captured: true },
-    { nameEn: 'At least 1 aura symptom is unilateral', nameAr: 'عرض أورة واحد على الأقل أحادي الجانب', state: unilateralAuraState, captured: auraMotor },
-    { nameEn: 'At least 1 aura symptom is positive (e.g. flickering, pins & needles)', nameAr: 'عرض أورة واحد على الأقل إيجابي', state: positiveAuraState, captured: false },
-    { nameEn: 'Aura is accompanied or followed within 60 min by headache', nameAr: 'الأورة مصحوبة أو متبوعة خلال ٦٠ دقيقة بصداع', state: timingState, captured: true },
+    { nameEn: 'At least 1 aura symptom spreads gradually over >=5 min', nameAr: 'عرض أورة واحد على الأقل ينتشر تدريجياً خلال >=٥ دقائق', state: spreadState, captured: rawSpread !== undefined },
+    { nameEn: '2 or more aura symptoms occur in succession', nameAr: 'عرضان أو أكثر للأورة يحدثان بالتتابع', state: successiveState, captured: rawSuccessive !== undefined },
+    { nameEn: 'Each individual aura symptom lasts 5-60 minutes', nameAr: 'كل عرض أورة يستمر بين ٥ إلى ٦٠ دقيقة', state: durationState, captured: auraDuration !== undefined },
+    { nameEn: 'At least 1 aura symptom is unilateral', nameAr: 'عرض أورة واحد على الأقل أحادي الجانب', state: unilateralAuraState, captured: rawUnilateral !== undefined || auraMotor },
+    { nameEn: 'At least 1 aura symptom is positive (e.g. flickering, pins & needles)', nameAr: 'عرض أورة واحد على الأقل إيجابي (مثل الومضات أو التنميل)', state: positiveAuraState, captured: rawPositive !== undefined },
+    { nameEn: 'Aura is accompanied or followed within 60 min by headache', nameAr: 'الأورة مصحوبة أو متبوعة خلال ٦٠ دقيقة بصداع', state: timingState, captured: auraTiming !== undefined },
   ];
 
   const confirmedTrueC = cCharacteristics.filter(c => c.state === 'true').length;
@@ -908,15 +980,17 @@ function evaluateMigraineWithAura(answers: Answer): DiagnosticEvaluation {
     statusC = 'not_fulfilled';
   } else if (confirmedTrueC >= 1) {
     statusC = 'partial';
+    const unconfirmedCEn = cCharacteristics.filter(c => c.state !== 'true').map(c => c.nameEn);
+    const unconfirmedCAr = cCharacteristics.filter(c => c.state !== 'true').map(c => c.nameAr);
     missingC = {
-      en: `Only ${confirmedTrueC} characteristic(s) confirmed true. Uncaptured/unknown ICHD-3 characteristics: gradual spread >=5m, successive symptoms, positive aura features, unilateral visual/sensory distribution`,
-      ar: `تم تأكيد ${confirmedTrueC} خيارات فقط. الخصائص غير المجمعة/غير المحددة: الانتشار التدريجي، الأعراض المتتالية، الخصائص الإيجابية، والتوزيع أحادي الجانب`
+      en: `Only ${confirmedTrueC}/6 characteristics confirmed true (need >=3). Unfulfilled/unknown characteristics: ${unconfirmedCEn.join('; ')}`,
+      ar: `تم تأكيد ${confirmedTrueC}/٦ خصائص فقط (يلزم >=٣). الخصائص غير المستوفاة/غير المحددة: ${unconfirmedCAr.join('؛ ')}`
     };
   } else {
     statusC = 'unknown';
     missingC = {
-      en: 'Uncaptured ICHD-3 aura characteristics: gradual spread >=5m, successive symptoms, positive features, and unilateral distribution',
-      ar: 'خصائص الأورة غير المجمعة في الاستبيان: الانتشار التدريجي، الأعراض المتتالية، الخصائص الإيجابية، والتوزيع أحادي الجانب'
+      en: 'Confirmation of at least 3 of the 6 ICHD-3 aura Criterion C characteristics',
+      ar: 'تأكيد ٣ على الأقل من خصائص الأورة الستة وفق معيار C في ICHD-3'
     };
   }
 

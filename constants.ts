@@ -573,6 +573,50 @@ export const SECTIONS: Section[] = [
         dependsOn: { questionId: 'has_aura', expectedValue: 'yes' },
       },
       {
+        id: 'auraGradualSpread',
+        sectionId: 'aura_symptoms',
+        question_text: {
+          en: 'Does at least one aura symptom spread gradually over 5 minutes or more?',
+          ar: 'هل ينتشر عرض واحد على الأقل من أعراض الأورة تدريجيًا على مدى ٥ دقائق أو أكثر؟'
+        },
+        type: 'yes-no',
+        symptom_category: 'aura_characteristics',
+        dependsOn: { questionId: 'has_aura', expectedValue: 'yes' },
+      },
+      {
+        id: 'auraSuccessiveSymptoms',
+        sectionId: 'aura_symptoms',
+        question_text: {
+          en: 'Do two or more different aura symptoms occur in succession (one after the other)?',
+          ar: 'هل تحدث نوبتان أو أكثر من أعراض الأورة المختلفة بالتتابع (عرض يلي الآخر)؟'
+        },
+        type: 'yes-no',
+        symptom_category: 'aura_characteristics',
+        dependsOn: { questionId: 'has_aura', expectedValue: 'yes' },
+      },
+      {
+        id: 'auraPositiveSymptom',
+        sectionId: 'aura_symptoms',
+        question_text: {
+          en: 'Is at least one aura symptom positive (e.g. flickering lights, shimmering zig-zags, spots, or pins and needles/tingling)?',
+          ar: 'هل يتضمن عرض واحد على الأقل ظاهرة إيجابية (مثل أضواء وامضة، خطوط متعرجة لامعة، أو وخز/تنميل إيجابي)؟'
+        },
+        type: 'yes-no',
+        symptom_category: 'aura_characteristics',
+        dependsOn: { questionId: 'has_aura', expectedValue: 'yes' },
+      },
+      {
+        id: 'auraUnilateralSymptom',
+        sectionId: 'aura_symptoms',
+        question_text: {
+          en: 'Is at least one visual or sensory aura symptom clearly unilateral (affecting only one side of your field of vision or body)?',
+          ar: 'هل يوجد عرض بصري أو حسي واحد على الأقل يحدث في جانب واحد فقط (يؤثر على نصف مجال الرؤية أو جانب واحد من الجسم)؟'
+        },
+        type: 'yes-no',
+        symptom_category: 'aura_characteristics',
+        dependsOn: { questionId: 'has_aura', expectedValue: 'yes' },
+      },
+      {
         id: 'postdrome_symptoms',
         sectionId: 'aura_symptoms',
         question_text: { en: 'Do you experience "Migraine Hangover" (Postdrome) symptoms after the headache pain resolves? (Select all that apply)', ar: 'هل تعاني من أعراض "إنهاك ما بعد النوبة" (Postdrome) بعد انتهاء ألم الصداع؟ (اختر كل ما ينطبق)' },

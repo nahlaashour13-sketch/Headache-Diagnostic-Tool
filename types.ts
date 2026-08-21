@@ -188,6 +188,10 @@ export interface Snoop10StructuredState {
 
 export interface NormalizedClinicalState {
   aura: 'YES' | 'NO' | 'UNKNOWN';
+  auraGradualSpread?: 'YES' | 'NO' | 'UNKNOWN';
+  auraSuccessiveSymptoms?: 'YES' | 'NO' | 'UNKNOWN';
+  auraPositiveSymptom?: 'YES' | 'NO' | 'UNKNOWN';
+  auraUnilateralSymptom?: 'YES' | 'NO' | 'UNKNOWN';
   snoop10: Snoop10StructuredState;
   thunderclap: Snoop10Value;
   systemicSymptoms: Snoop10Value;

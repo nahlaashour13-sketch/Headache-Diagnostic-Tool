@@ -1,5 +1,151 @@
-import { Answer, DiagnosticEngineResult, DiagnosticEvaluation, CriterionEvaluation, RedFlagEvaluation, CriterionStatus, DiagnosticStatus, Localized } from './types';
+import { 
+  Answer, 
+  DiagnosticEngineResult, 
+  DiagnosticEvaluation, 
+  CriterionEvaluation, 
+  RedFlagEvaluation, 
+  CriterionStatus, 
+  DiagnosticStatus, 
+  Localized,
+  NormalizedClinicalState,
+  Snoop10StructuredState,
+  Snoop10Value
+} from './types';
 import { ICHD3_DIAGNOSTIC_CRITERIA } from './diagnosticCriteria';
+
+/**
+ * Construct authoritative normalized clinical state for SNOOP10 and key phenotype variables.
+ * Single source of truth across the diagnostic engine, AI analysis, and presentation layers.
+ */
+export function buildNormalizedClinicalState(canonicalAnswers: Answer): NormalizedClinicalState {
+  // General Neurological Aura
+  const rawHasAura = canonicalAnswers.has_aura !== undefined ? String(canonicalAnswers.has_aura).toLowerCase() : undefined;
+  let auraState: 'YES' | 'NO' | 'UNKNOWN' = 'UNKNOWN';
+  if (rawHasAura === 'yes' || rawHasAura === 'true' || canonicalAnswers.has_aura === true) {
+    auraState = 'YES';
+  } else if (rawHasAura === 'no' || rawHasAura === 'false' || rawHasAura === 'none' || canonicalAnswers.has_aura === false) {
+    auraState = 'NO';
+  } else if (rawHasAura === 'unknown') {
+    auraState = 'UNKNOWN';
+  }
+
+  // 1. SNOOP10: Thunderclap / Sudden Onset (<1 min)
+  const rawThunderclap = canonicalAnswers.thunderclap_onset !== undefined ? String(canonicalAnswers.thunderclap_onset).toLowerCase() : undefined;
+  let thunderclapState: Snoop10Value = 'UNKNOWN';
+  if (rawThunderclap === 'yes' || rawThunderclap === 'true' || canonicalAnswers.thunderclap_onset === true) {
+    thunderclapState = 'YES';
+  } else if (rawThunderclap === 'no' || rawThunderclap === 'false' || canonicalAnswers.thunderclap_onset === false) {
+    thunderclapState = 'NO';
+  } else if (rawThunderclap === 'unknown') {
+    thunderclapState = 'UNKNOWN';
+  }
+
+  // 2. SNOOP10: Systemic Symptoms / Immunosuppression / Cancer History
+  const rawSystemic = canonicalAnswers.red_flag_systemic_symptoms !== undefined ? String(canonicalAnswers.red_flag_systemic_symptoms).toLowerCase() : undefined;
+  let systemicState: Snoop10Value = 'UNKNOWN';
+  if (rawSystemic === 'yes' || rawSystemic === 'true' || canonicalAnswers.red_flag_systemic_symptoms === true) {
+    systemicState = 'YES';
+  } else if (rawSystemic === 'no' || rawSystemic === 'false' || canonicalAnswers.red_flag_systemic_symptoms === false) {
+    systemicState = 'NO';
+  } else if (rawSystemic === 'unknown') {
+    systemicState = 'UNKNOWN';
+  }
+
+  // 3. SNOOP10: Persistent Neurological Deficits
+  const rawNeuro = canonicalAnswers.red_flag_neuro_deficits !== undefined ? String(canonicalAnswers.red_flag_neuro_deficits).toLowerCase() : undefined;
+  let neuroDeficitState: Snoop10Value = 'UNKNOWN';
+  if (rawNeuro === 'yes' || rawNeuro === 'true' || canonicalAnswers.red_flag_neuro_deficits === true) {
+    neuroDeficitState = 'YES';
+  } else if (rawNeuro === 'no' || rawNeuro === 'false' || canonicalAnswers.red_flag_neuro_deficits === false) {
+    neuroDeficitState = 'NO';
+  } else if (rawNeuro === 'unknown') {
+    neuroDeficitState = 'UNKNOWN';
+  }
+
+  // 4. SNOOP10: Positional Impact (Low CSF pressure vs High ICP)
+  const rawPositional = canonicalAnswers.positional_headache_pattern !== undefined ? String(canonicalAnswers.positional_headache_pattern).toLowerCase() : undefined;
+  let positionalState: Snoop10Value = 'UNKNOWN';
+  if (rawPositional === 'low_pressure_pattern' || rawPositional === 'high_pressure_pattern' || rawPositional === 'yes' || rawPositional === 'true') {
+    positionalState = 'YES';
+  } else if (rawPositional === 'none' || rawPositional === 'cervicogenic_pattern' || rawPositional === 'no' || rawPositional === 'false') {
+    positionalState = 'NO';
+  } else if (rawPositional === 'unknown') {
+    positionalState = 'UNKNOWN';
+  }
+
+  // 5. SNOOP10: Valsalva / Exertional Trigger
+  const rawValsalva = canonicalAnswers.valsalva_cough_trigger !== undefined ? String(canonicalAnswers.valsalva_cough_trigger).toLowerCase() : undefined;
+  let valsalvaState: Snoop10Value = 'UNKNOWN';
+  if (rawValsalva === 'yes' || rawValsalva === 'true' || canonicalAnswers.valsalva_cough_trigger === true) {
+    valsalvaState = 'YES';
+  } else if (rawValsalva === 'no' || rawValsalva === 'false' || canonicalAnswers.valsalva_cough_trigger === false) {
+    valsalvaState = 'NO';
+  } else if (rawValsalva === 'unknown') {
+    valsalvaState = 'UNKNOWN';
+  }
+
+  // 6. SNOOP10: Giant Cell Arteritis / Jaw Claudication (Age > 50)
+  const ageNum = canonicalAnswers.age !== undefined && canonicalAnswers.age !== null ? Number(canonicalAnswers.age) : undefined;
+  const rawJaw = canonicalAnswers.red_flag_jaw_claudication !== undefined ? String(canonicalAnswers.red_flag_jaw_claudication).toLowerCase() : undefined;
+  let jawClaudicationState: Snoop10Value = 'UNKNOWN';
+  if (rawJaw === 'yes' || rawJaw === 'true' || canonicalAnswers.red_flag_jaw_claudication === true) {
+    jawClaudicationState = 'YES';
+  } else if (ageNum !== undefined && ageNum <= 50) {
+    jawClaudicationState = 'NO'; // Confirmed negative / not applicable for younger patients
+  } else if (rawJaw === 'no' || rawJaw === 'false' || canonicalAnswers.red_flag_jaw_claudication === false) {
+    jawClaudicationState = 'NO';
+  } else if (rawJaw === 'unknown') {
+    jawClaudicationState = 'UNKNOWN';
+  }
+
+  // 7. SNOOP10: Older Age of Onset >50
+  const onsetAgeNum = canonicalAnswers.headache_onset_age !== undefined && canonicalAnswers.headache_onset_age !== null ? Number(canonicalAnswers.headache_onset_age) : undefined;
+  let olderOnsetAgeState: Snoop10Value = 'UNKNOWN';
+  if (ageNum !== undefined && onsetAgeNum !== undefined && ageNum >= 50 && onsetAgeNum >= 50) {
+    olderOnsetAgeState = 'YES';
+  } else if ((ageNum !== undefined && ageNum < 50) || (onsetAgeNum !== undefined && onsetAgeNum < 50)) {
+    olderOnsetAgeState = 'NO';
+  }
+
+  // 8. SNOOP10: Motor Aura / Prolonged Aura
+  const rawMotor = canonicalAnswers.aura_motor !== undefined ? String(canonicalAnswers.aura_motor).toLowerCase() : undefined;
+  const rawDuration = canonicalAnswers.aura_duration !== undefined ? String(canonicalAnswers.aura_duration).toLowerCase() : undefined;
+  let motorAuraState: Snoop10Value = 'UNKNOWN';
+  if (rawMotor === 'yes' || rawMotor === 'true' || rawDuration === '>60min' || canonicalAnswers.aura_motor === true) {
+    motorAuraState = 'YES';
+  } else if (auraState === 'NO') {
+    motorAuraState = 'NO';
+  } else if (auraState === 'YES' && (rawMotor === 'no' || rawMotor === 'false' || canonicalAnswers.aura_motor === false) && (rawDuration === '<5min' || rawDuration === '5-60min')) {
+    motorAuraState = 'NO';
+  }
+
+  const snoop10: Snoop10StructuredState = {
+    thunderclap: thunderclapState,
+    systemicSymptoms: systemicState,
+    persistentNeurologicalDeficits: neuroDeficitState,
+    positionalImpact: positionalState,
+    valsalvaExertionalTrigger: valsalvaState,
+    jawClaudication: jawClaudicationState,
+    olderOnsetAge: olderOnsetAgeState,
+    motorAura: motorAuraState,
+  };
+
+  return {
+    aura: auraState,
+    snoop10,
+    thunderclap: thunderclapState,
+    systemicSymptoms: systemicState,
+    persistentNeurologicalDeficit: neuroDeficitState,
+    positionalTrigger: positionalState,
+    valsalvaTrigger: valsalvaState,
+    jawClaudication: jawClaudicationState,
+    olderOnsetAge: olderOnsetAgeState,
+    motorAura: motorAuraState,
+    headacheFrequency: canonicalAnswers.headache_frequency as string | number | undefined,
+    severityVAS: canonicalAnswers.severity_vas as string | number | undefined,
+    attackDuration: canonicalAnswers.duration as string | undefined,
+  };
+}
 
 /**
  * Deterministic Clinical Diagnostic Engine for ICHD-3 Criteria.
@@ -23,15 +169,20 @@ export function evaluateHeadacheDiagnostic(answers: Answer): DiagnosticEngineRes
     evaluateChronicMigraine(answers),
     evaluateMedicationOveruseHeadache(answers),
     evaluatePureMenstrualMigraine(answers),
-    evaluateMenstruallyRelatedMigraine(answers)
+    evaluateMenstruallyRelatedMigraine(answers),
+    evaluateProbableMigraineWithoutAura(answers)
   ];
 
   const redFlags = evaluateRedFlags(answers);
 
-  // Filter primary candidates (fulfilled or partial)
+  // Filter primary candidates (fulfilled or partial), prioritizing fully fulfilled diagnoses over partial ones
   const primaryCandidates = evaluations
     .filter(e => e.overallStatus === 'fulfilled' || e.overallStatus === 'partial')
-    .sort((a, b) => b.fulfilledCriteriaCount - a.fulfilledCriteriaCount);
+    .sort((a, b) => {
+      if (a.overallStatus === 'fulfilled' && b.overallStatus !== 'fulfilled') return -1;
+      if (b.overallStatus === 'fulfilled' && a.overallStatus !== 'fulfilled') return 1;
+      return b.fulfilledCriteriaCount - a.fulfilledCriteriaCount;
+    });
 
   const summary = generateEngineSummary(evaluations, redFlags);
 
@@ -402,6 +553,190 @@ function evaluateMigraineWithoutAura(answers: Answer): DiagnosticEvaluation {
     rationale: {
       en: `Migraine without aura evaluation: Fulfills ${fulfilledCount}/${totalCount} criteria deterministically.`,
       ar: `تقييم الشقيقة بدون أورة: يلبي ${fulfilledCount}/${totalCount} معايير بصورة مباشرة.`
+    }
+  };
+}
+
+// -------------------------------------------------------------------------
+// 1.5.1 PROBABLE MIGRAINE WITHOUT AURA (ICHD-3 1.5.1)
+// -------------------------------------------------------------------------
+function evaluateProbableMigraineWithoutAura(answers: Answer): DiagnosticEvaluation {
+  const def = ICHD3_DIAGNOSTIC_CRITERIA['1.5.1'];
+  const criteriaEvaluations: CriterionEvaluation[] = [];
+
+  // 1. Check Aura status: Aura MUST be explicitly NO
+  const rawHasAura = answers.has_aura !== undefined ? String(answers.has_aura).toLowerCase() : undefined;
+  const isAuraExplicitNo = rawHasAura === 'no' || rawHasAura === 'false' || rawHasAura === 'none' || answers.has_aura === false;
+
+  // 2. Check Lifetime attacks: MUST be explicitly known to be LESS THAN 5
+  const lifetimeAttacks = (answers.lifetime_headache_attacks || answers.lifetime_attacks || answers.attack_count) as string | number | undefined;
+  let isAttacksExplicitlyLessThan5 = false;
+  let isAttacksExplicitly5OrMore = false;
+  if (lifetimeAttacks !== undefined) {
+    const numVal = Number(lifetimeAttacks);
+    const valStr = String(lifetimeAttacks).toLowerCase();
+    if (!isNaN(numVal) ? numVal < 5 : (valStr.includes('<5') || valStr.includes('1_to_4') || valStr === 'no')) {
+      isAttacksExplicitlyLessThan5 = true;
+    } else if (!isNaN(numVal) ? numVal >= 5 : (valStr.includes('>=5') || valStr.includes('5_or_more') || valStr.includes('5_to_9') || valStr.includes('10_or_more') || valStr.includes('yes') || valStr.includes('5+'))) {
+      isAttacksExplicitly5OrMore = true;
+    }
+  }
+
+  // 3. Check Duration (4–72 hours)
+  const duration = answers.duration as string | undefined;
+  const isDurationFulfilled = duration === '4-72hr';
+
+  // 4. Check Pain characteristics (at least 2 of 4)
+  const locationRaw = answers.location;
+  const locationArr = Array.isArray(locationRaw) ? locationRaw : (typeof locationRaw === 'string' ? [locationRaw] : undefined);
+  const qualityRaw = answers.quality;
+  const qualityArr = Array.isArray(qualityRaw) ? qualityRaw : (typeof qualityRaw === 'string' ? [qualityRaw] : undefined);
+  const vas = answers.severity_vas !== undefined && answers.severity_vas !== null ? Number(answers.severity_vas) : undefined;
+  const aggravation = answers.aggravation_activity as string | undefined;
+
+  let unilateralState = false;
+  if (locationArr && locationArr.includes('unilateral')) {
+    unilateralState = true;
+  }
+
+  let pulsatingState = false;
+  if (qualityArr && qualityArr.includes('pulsating')) {
+    pulsatingState = true;
+  }
+
+  let severityState = false;
+  if (vas !== undefined && !isNaN(vas) && vas >= 4) {
+    severityState = true;
+  }
+
+  let aggravationState = false;
+  if (aggravation === 'yes') {
+    aggravationState = true;
+  }
+
+  const cFeaturesPositiveCount = [unilateralState, pulsatingState, severityState, aggravationState].filter(Boolean).length;
+  const isPainFeaturesFulfilled = cFeaturesPositiveCount >= 2;
+
+  // 5. Check Associated symptoms (nausea/vomiting OR photophobia + phonophobia)
+  const nausea = answers.nausea_vomiting as string | undefined;
+  const photoPhono = answers.photophobia_phonophobia as string | undefined;
+  const giFeatureTrue = nausea === 'nausea_only' || nausea === 'vomiting';
+  const sensoryFeatureTrue = photoPhono === 'both';
+  const isAssociatedSymptomsFulfilled = giFeatureTrue || sensoryFeatureTrue;
+
+  // Criterion A for 1.5.1: Attacks fulfilling all but one of criteria A-D for 1.1 (missing only the >=5 attacks threshold)
+  let statusA: CriterionStatus = 'not_fulfilled';
+  let evidenceA: Localized<string>;
+  let missingA: Localized<string> | undefined;
+
+  if (isAuraExplicitNo && isAttacksExplicitlyLessThan5 && isDurationFulfilled && isPainFeaturesFulfilled && isAssociatedSymptomsFulfilled) {
+    statusA = 'fulfilled';
+    evidenceA = {
+      en: `Patient exhibits full 1.1 migraine phenotype (duration 4-72h, >=2 pain features [${cFeaturesPositiveCount}/4], nausea/sensory sensitivity) with explicit absence of aura, but with <5 lifetime attacks (${lifetimeAttacks}). Fulfills ICHD-3 1.5.1 Criterion A.`,
+      ar: `المريض يستوفي النمط الظاهري الكامل للشقيقة 1.1 (المدة ٤-٧٢ ساعة، صفتان للألم على الأقل [${cFeaturesPositiveCount}/٤]، غثيان أو حساسية حسية مزدوجة) مع النفي الصريح للأورة، ولكن مع عدد نوبات < ٥ طوال العمر (${lifetimeAttacks}). يلبي معيار 1.5.1 أ.`
+    };
+    missingA = {
+      en: 'Prospective tracking needed to document cumulative >=5 lifetime attacks to transition to definitive 1.1 Migraine without aura.',
+      ar: 'متابعة مستقبلية مطلوبة لتوثيق تراكم ٥ نوبات أو أكثر طوال العمر للانتقال إلى تشخيص الشقيقة بدون أورة 1.1 المؤكد.'
+    };
+  } else {
+    statusA = 'not_fulfilled';
+    const reasons: string[] = [];
+    if (!isAuraExplicitNo) reasons.push(rawHasAura === 'yes' ? 'Aura reported as present' : 'Aura status not explicitly No');
+    if (isAttacksExplicitly5OrMore) reasons.push('Lifetime attacks >= 5 (qualifies for 1.1)');
+    if (!isAttacksExplicitlyLessThan5 && !isAttacksExplicitly5OrMore) reasons.push('Lifetime attacks count unknown / unconfirmed < 5');
+    if (!isDurationFulfilled) reasons.push('Attack duration is not 4-72 hours');
+    if (!isPainFeaturesFulfilled) reasons.push(`Pain characteristics insufficient (${cFeaturesPositiveCount}/4 positive, requires >=2)`);
+    if (!isAssociatedSymptomsFulfilled) reasons.push('Missing both nausea/vomiting and dual photophobia+phonophobia');
+
+    evidenceA = {
+      en: `Does not qualify for Probable Migraine without Aura (1.5.1): ${reasons.join('; ')}.`,
+      ar: `لا يستوفي معايير الشقيقة المحتملة بدون أورة (1.5.1): ${reasons.join('؛ ')}.`
+    };
+  }
+
+  criteriaEvaluations.push({
+    id: '1.5.1_criterion_A_eval',
+    criterionId: '1.5.1_criterion_A',
+    code: 'A',
+    status: statusA,
+    evidence: evidenceA,
+    missingInformation: missingA
+  });
+
+  // Criterion B: Not fulfilling criteria for other headache disorders
+  const statusB: CriterionStatus = statusA === 'fulfilled' ? 'fulfilled' : 'not_fulfilled';
+  criteriaEvaluations.push({
+    id: '1.5.1_criterion_B_eval',
+    criterionId: '1.5.1_criterion_B',
+    code: 'B',
+    status: statusB,
+    evidence: {
+      en: statusA === 'fulfilled' ? 'Does not meet criteria for 1.1 (due to <5 attacks) or other primary headache disorders.' : 'Not evaluated / criteria not met.',
+      ar: statusA === 'fulfilled' ? 'لا يستوفي معايير 1.1 (بسبب عدد النوبات < ٥) أو اضطرابات الصداع الأولية الأخرى.' : 'لم يتم التقييم / لم يتم استيفاء المعايير.'
+    }
+  });
+
+  // Criterion C: Not better accounted for by another ICHD-3 diagnosis
+  const hasThunderclap = answers.thunderclap_onset === 'yes';
+  const hasSystemic = answers.red_flag_systemic_symptoms === 'yes';
+  const hasNeuro = answers.red_flag_neuro_deficits === 'yes';
+
+  let statusC: CriterionStatus = 'unknown';
+  let evidenceC: Localized<string> = {
+    en: 'Absence of reported red flags in questionnaire screen does not constitute formal clinical exclusion of secondary headache disorders.',
+    ar: 'عدم وجود علامات خطر مُبلَغ عنها في الاستبيان لا يشكل استبعاداً سريرياً رسمياً لاضطرابات الصداع الثانوية.'
+  };
+  let missingC: Localized<string> | undefined;
+
+  if (hasThunderclap || hasSystemic || hasNeuro) {
+    statusC = 'partial';
+    evidenceC = {
+      en: 'Secondary headache red flags detected. Specialist evaluation required.',
+      ar: 'تم اكتشاف علامات خطر ثانوية. يتطلب تقييماً تخصصياً.'
+    };
+    missingC = {
+      en: 'Specialist clinical evaluation to rule out secondary headache etiology',
+      ar: 'تقييم سريري متخصص لاستبعاد أسباب الصداع الثانوية'
+    };
+  }
+
+  criteriaEvaluations.push({
+    id: '1.5.1_criterion_C_eval',
+    criterionId: '1.5.1_criterion_C',
+    code: 'C',
+    status: statusC,
+    evidence: evidenceC,
+    missingInformation: missingC
+  });
+
+  const fulfilledCount = criteriaEvaluations.filter(c => c.status === 'fulfilled').length;
+  const totalCount = criteriaEvaluations.length;
+  const missingList = criteriaEvaluations.map(c => c.missingInformation).filter((m): m is Localized<string> => m !== undefined);
+
+  let overallStatus: DiagnosticStatus = 'not_fulfilled';
+  if (statusA === 'fulfilled') {
+    overallStatus = 'fulfilled';
+  } else {
+    overallStatus = 'not_fulfilled';
+  }
+
+  return {
+    diagnosisId: '1.5.1',
+    diagnosisName: def.name,
+    icd3Code: def.icd3Code,
+    overallStatus,
+    criteria: criteriaEvaluations,
+    fulfilledCriteriaCount: fulfilledCount,
+    totalCriteriaCount: totalCount,
+    missingInformationList: missingList,
+    rationale: {
+      en: statusA === 'fulfilled' 
+        ? `Probable migraine without aura (ICHD-3 1.5.1) confirmed: Full migraine phenotype established with < 5 lifetime attacks and explicit absence of aura.`
+        : `Does not meet criteria for Probable migraine without aura (1.5.1).`,
+      ar: statusA === 'fulfilled'
+        ? `تم تأكيد الشقيقة المحتملة بدون أورة (ICHD-3 1.5.1): النمط الظاهري للشقيقة مكتمل مع عدد نوبات < ٥ طوال العمر والنفي الصريح للأورة.`
+        : `لا يستوفي معايير الشقيقة المحتملة بدون أورة (1.5.1).`
     }
   };
 }
@@ -1316,12 +1651,13 @@ function evaluateMenstruallyRelatedMigraine(answers: Answer): DiagnosticEvaluati
 // DETERMINISTIC SNOOP10 RED FLAGS EVALUATION
 // -------------------------------------------------------------------------
 function evaluateRedFlags(answers: Answer): RedFlagEvaluation[] {
+  const normalized = buildNormalizedClinicalState(answers);
+  const { snoop10 } = normalized;
   const redFlags: RedFlagEvaluation[] = [];
 
   // 1. Thunderclap Onset
-  const thunderclap = answers.thunderclap_onset !== undefined ? String(answers.thunderclap_onset).toLowerCase() : undefined;
-  const isThunderclapYes = thunderclap === 'yes' || thunderclap === 'true';
-  const isThunderclapNo = thunderclap === 'no' || thunderclap === 'false';
+  const isThunderclapYes = snoop10.thunderclap === 'YES';
+  const isThunderclapNo = snoop10.thunderclap === 'NO';
 
   redFlags.push({
     id: 'redflag_thunderclap',
@@ -1343,9 +1679,8 @@ function evaluateRedFlags(answers: Answer): RedFlagEvaluation[] {
   });
 
   // 2. Systemic Symptoms / History of Cancer
-  const systemic = answers.red_flag_systemic_symptoms !== undefined ? String(answers.red_flag_systemic_symptoms).toLowerCase() : undefined;
-  const isSystemicYes = systemic === 'yes' || systemic === 'true';
-  const isSystemicNo = systemic === 'no' || systemic === 'false';
+  const isSystemicYes = snoop10.systemicSymptoms === 'YES';
+  const isSystemicNo = snoop10.systemicSymptoms === 'NO';
 
   redFlags.push({
     id: 'redflag_systemic',
@@ -1367,9 +1702,8 @@ function evaluateRedFlags(answers: Answer): RedFlagEvaluation[] {
   });
 
   // 3. Neurological Deficits
-  const neuroDeficit = answers.red_flag_neuro_deficits !== undefined ? String(answers.red_flag_neuro_deficits).toLowerCase() : undefined;
-  const isNeuroYes = neuroDeficit === 'yes' || neuroDeficit === 'true';
-  const isNeuroNo = neuroDeficit === 'no' || neuroDeficit === 'false';
+  const isNeuroYes = snoop10.persistentNeurologicalDeficits === 'YES';
+  const isNeuroNo = snoop10.persistentNeurologicalDeficits === 'NO';
 
   redFlags.push({
     id: 'redflag_neuro',
@@ -1391,39 +1725,37 @@ function evaluateRedFlags(answers: Answer): RedFlagEvaluation[] {
   });
 
   // 4. Positional Impact (Low CSF vs High intracranial pressure)
-  const positional = answers.positional_headache_pattern !== undefined ? String(answers.positional_headache_pattern).toLowerCase() : undefined;
-  const isPositionalLow = positional === 'low_pressure_pattern';
-  const isPositionalHigh = positional === 'high_pressure_pattern';
-  const isPositionalPresent = isPositionalLow || isPositionalHigh;
-  const isPositionalAbsent = positional === 'none' || positional === 'cervicogenic_pattern';
+  const isPositionalLow = String(answers.positional_headache_pattern || '').toLowerCase() === 'low_pressure_pattern';
+  const isPositionalHigh = String(answers.positional_headache_pattern || '').toLowerCase() === 'high_pressure_pattern';
+  const isPositionalYes = snoop10.positionalImpact === 'YES';
+  const isPositionalNo = snoop10.positionalImpact === 'NO';
 
   redFlags.push({
     id: 'redflag_positional',
     category: 'Positional CSF Pressure Pattern',
-    status: isPositionalPresent ? 'present' : isPositionalAbsent ? 'absent' : 'unknown',
+    status: isPositionalYes ? 'present' : isPositionalNo ? 'absent' : 'unknown',
     severity: 'high',
     rationale: {
       en: isPositionalLow 
         ? 'RED FLAG: Orthostatic headache pattern (worsens upright, resolves lying flat) suggests Spontaneous Intracranial Hypotension / Low CSF pressure.' 
         : isPositionalHigh 
           ? 'RED FLAG: Headache worse lying flat, waking from sleep, or with morning vomiting suggests Elevated Intracranial Pressure / Papilledema.' 
-          : isPositionalAbsent 
+          : isPositionalNo 
             ? 'Confirmed negative: Patient confirms headache is not exacerbated by upright/recumbent postural shifts (or is cervicogenic in nature).' 
             : 'Unresolved / Unknown: Positional impact on headache is unknown (Patient answered Unknown / Not sure). Requires physician clarification to exclude CSF pressure abnormalities.',
       ar: isPositionalLow 
         ? 'علامة خطر: نمط الانتصابي (يزداد عند الوقوف ويزول بالاستلقاء) يشير لانخفاض ضغط السائل النخاعي.' 
         : isPositionalHigh 
           ? 'علامة خطر: يزداد سوءاً عند الاستلقاء أو يوقظ من النوم أو يسبب قيء صباحي يشير لارتفاع الضغط داخل الجمجمة.' 
-          : isPositionalAbsent 
+          : isPositionalNo 
             ? 'سلبي مؤكد: أكد المريض عدم تأثر الصداع بتغيرات الوضعية الانتصابية/الاستلقاء.' 
             : 'غير محسوم / غير محدد: تأثير الوضعية على الصداع غير معروف (إجابة المريض: لا أعلم / غير متأكد). يتطلب توضيحاً طبياً.'
     }
   });
 
   // 5. Valsalva / Cough / Exertion Trigger
-  const valsalva = answers.valsalva_cough_trigger !== undefined ? String(answers.valsalva_cough_trigger).toLowerCase() : undefined;
-  const isValsalvaYes = valsalva === 'yes' || valsalva === 'true';
-  const isValsalvaNo = valsalva === 'no' || valsalva === 'false';
+  const isValsalvaYes = snoop10.valsalvaExertionalTrigger === 'YES';
+  const isValsalvaNo = snoop10.valsalvaExertionalTrigger === 'NO';
 
   redFlags.push({
     id: 'redflag_valsalva',
@@ -1446,109 +1778,76 @@ function evaluateRedFlags(answers: Answer): RedFlagEvaluation[] {
 
   // 6. Giant Cell Arteritis (GCA) Screening (Age > 50 + Jaw claudication / Scalp tenderness)
   const age = answers.age !== undefined && answers.age !== null ? Number(answers.age) : undefined;
-  const rawJaw = answers.red_flag_jaw_claudication !== undefined ? String(answers.red_flag_jaw_claudication).toLowerCase() : undefined;
-  const isJawYes = rawJaw === 'yes' || rawJaw === 'true';
-  const isJawNo = rawJaw === 'no' || rawJaw === 'false';
-  
-  let gcaStatus: RedFlagEvaluation['status'] = 'unknown';
-  if (isJawYes) {
-    gcaStatus = 'present';
-  } else if (age !== undefined && age <= 50) {
-    gcaStatus = 'absent';
-  } else if (isJawNo) {
-    gcaStatus = 'absent';
-  } else {
-    gcaStatus = 'unknown';
-  }
+  const isGcaYes = snoop10.jawClaudication === 'YES';
+  const isGcaNo = snoop10.jawClaudication === 'NO';
 
   redFlags.push({
     id: 'redflag_gca',
     category: 'Giant Cell Arteritis Screening (Age > 50)',
-    status: gcaStatus,
+    status: isGcaYes ? 'present' : isGcaNo ? 'absent' : 'unknown',
     severity: 'high',
     rationale: {
-      en: isJawYes 
+      en: isGcaYes 
         ? 'URGENT RED FLAG: Jaw claudication, scalp tenderness, or sudden vision changes in patient over age 50. High suspicion for Giant Cell (Temporal) Arteritis. Immediate ESR/CRP and temporal artery ultrasound/biopsy needed.' 
-        : gcaStatus === 'absent' 
+        : isGcaNo 
           ? (age !== undefined && age <= 50 ? 'Confirmed negative / Not applicable: Patient age is <= 50 years.' : 'Confirmed negative: Patient over 50 explicitly denies jaw claudication, scalp tenderness, and sudden vision loss.') 
           : 'GCA screening status unknown (Age > 50 without explicit negative jaw claudication response).',
-      ar: isJawYes 
+      ar: isGcaYes 
         ? 'علامة خطر عاجلة: ألم الفك عند المضغ أو إيلام فروة الرأس بعمر >٥٠. اشتباه عالٍ لالتهاب الشريان الصدغي. يجب فحص ESR/CRP فوراً.' 
-        : gcaStatus === 'absent' 
+        : isGcaNo 
           ? (age !== undefined && age <= 50 ? 'سلبي مؤكد / غير منطبق: عمر المريض ٥٠ سنة أو أقل.' : 'سلبي مؤكد: نفى المريض بعمر >٥٠ وجود ألم بالفك أو إيلام بالفروة أو فقدان بصر مفاجئ.') 
           : 'حالة فحص التهاب الشريان الصدغي غير محددة (العمر >٥٠ دون إجابة مؤكدة).'
     }
   });
 
   // 7. New Onset Headache in Older Age (> 50)
-  const onsetAge = answers.headache_onset_age !== undefined && answers.headache_onset_age !== null ? Number(answers.headache_onset_age) : undefined;
-  let olderOnsetStatus: RedFlagEvaluation['status'] = 'unknown';
-  if (age !== undefined && onsetAge !== undefined) {
-    olderOnsetStatus = (age >= 50 && onsetAge >= 50) ? 'present' : 'absent';
-  } else if (age !== undefined && age < 50) {
-    olderOnsetStatus = 'absent';
-  } else {
-    olderOnsetStatus = 'unknown';
-  }
+  const isOlderOnsetYes = snoop10.olderOnsetAge === 'YES';
+  const isOlderOnsetNo = snoop10.olderOnsetAge === 'NO';
 
   redFlags.push({
     id: 'redflag_older_onset',
     category: 'New Onset Headache in Older Age (>50)',
-    status: olderOnsetStatus,
+    status: isOlderOnsetYes ? 'present' : isOlderOnsetNo ? 'absent' : 'unknown',
     severity: 'medium',
     rationale: {
-      en: olderOnsetStatus === 'present' 
+      en: isOlderOnsetYes 
         ? 'RED FLAG: Recurrent headache first started after age 50. Secondary headache etiology must be thoroughly investigated.' 
-        : olderOnsetStatus === 'absent' 
+        : isOlderOnsetNo 
           ? 'Confirmed negative: Headache onset occurred before age 50 or patient age is under 50.' 
           : 'Onset age or current age unknown.',
-      ar: olderOnsetStatus === 'present' 
+      ar: isOlderOnsetYes 
         ? 'علامة خطر: بداية الصداع المتكرر بعد سن الخمسين. يجب فحص الأسباب الثانوية.' 
-        : olderOnsetStatus === 'absent' 
+        : isOlderOnsetNo 
           ? 'سلبي مؤكد: بدأ الصداع قبل سن الخمسين أو عمر المريض أقل من ٥٠.' 
           : 'عمر البداية أو العمر الحالي غير محدد.'
     }
   });
 
   // 8. Motor Aura / Prolonged Aura
-  const rawHasAura = answers.has_aura !== undefined ? String(answers.has_aura).toLowerCase() : undefined;
-  const isAuraExplicitNo = rawHasAura === 'no' || rawHasAura === 'false' || rawHasAura === 'none';
-  const isAuraExplicitYes = rawHasAura === 'yes' || rawHasAura === 'true';
-
   const rawMotor = answers.aura_motor !== undefined ? String(answers.aura_motor).toLowerCase() : undefined;
-  const isMotorYes = rawMotor === 'yes' || rawMotor === 'true';
-  const isMotorNo = rawMotor === 'no' || rawMotor === 'false';
   const auraDuration = answers.aura_duration !== undefined ? String(answers.aura_duration).toLowerCase() : undefined;
-
-  let motorAuraStatus: RedFlagEvaluation['status'] = 'unknown';
-  if (isMotorYes || auraDuration === '>60min') {
-    motorAuraStatus = 'present';
-  } else if (isAuraExplicitNo) {
-    motorAuraStatus = 'absent';
-  } else if (isAuraExplicitYes && isMotorNo && (auraDuration === '<5min' || auraDuration === '5-60min')) {
-    motorAuraStatus = 'absent';
-  } else {
-    motorAuraStatus = 'unknown';
-  }
+  const isMotorYes = rawMotor === 'yes' || rawMotor === 'true' || answers.aura_motor === true;
+  const isMotorAuraYes = snoop10.motorAura === 'YES';
+  const isMotorAuraNo = snoop10.motorAura === 'NO';
 
   redFlags.push({
     id: 'redflag_motor_aura',
     category: 'Motor Weakness Aura / Prolonged Aura (>60m)',
-    status: motorAuraStatus,
+    status: isMotorAuraYes ? 'present' : isMotorAuraNo ? 'absent' : 'unknown',
     severity: 'high',
     rationale: {
       en: isMotorYes 
         ? 'RED FLAG: Unilateral motor weakness aura reported (Hemiplegic Migraine candidate vs TIA/stroke mimic). Requires genetic and stroke screening.' 
         : auraDuration === '>60min' 
           ? 'RED FLAG: Aura duration exceeds 60 minutes (Prolonged aura / Persistent aura without infarction). Neuroimaging recommended.' 
-          : motorAuraStatus === 'absent' 
+          : isMotorAuraNo 
             ? 'Confirmed negative: No motor weakness aura reported and aura duration does not exceed 60 minutes (or aura explicitly denied).' 
             : 'Motor aura and duration status unknown.',
       ar: isMotorYes 
         ? 'علامة خطر: أورة ضعف حركي أحادي الجانب. يتطلب فحص سكتة وتصويراً عصبياً.' 
         : auraDuration === '>60min' 
           ? 'علامة خطر: مدة الأورة تتجاوز ٦٠ دقيقة (أورة ممتدة).' 
-          : motorAuraStatus === 'absent' 
+          : isMotorAuraNo 
             ? 'سلبي مؤكد: لا يوجد ضعف حركي ومدة الأورة لا تتجاوز ٦٠ دقيقة (أو الأورة منفية تماماً).' 
             : 'حالة الأورة الحركية أو المدة غير محددة.'
     }

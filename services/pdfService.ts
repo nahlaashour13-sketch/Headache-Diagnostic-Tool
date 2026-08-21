@@ -37,7 +37,17 @@ const getFormattedAnswerBilingual = (question: Question | undefined, value: any,
     }
 
     if (question.type === 'yes-no') {
-        return value === 'yes' ? { en: 'Yes', ar: 'نعم' } : { en: 'No', ar: 'لا' };
+        const valStr = String(value).toLowerCase();
+        if (valStr === 'yes' || value === true) {
+            return { en: 'Yes', ar: 'نعم' };
+        }
+        if (valStr === 'no' || value === false) {
+            return { en: 'No', ar: 'لا' };
+        }
+        if (valStr === 'unknown') {
+            return { en: "I don't know / Not sure", ar: 'لا أعلم / غير متأكد' };
+        }
+        return { en: String(value), ar: String(value) };
     }
 
     if (question.type === 'menstrual-tracking') {

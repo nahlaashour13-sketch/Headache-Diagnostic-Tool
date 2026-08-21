@@ -172,3 +172,32 @@ export interface DiagnosticEngineResult {
   primaryCandidates: DiagnosticEvaluation[];
   summary: Localized<string>;
 }
+
+export type Snoop10Value = 'YES' | 'NO' | 'UNKNOWN' | 'NOT_APPLICABLE';
+
+export interface Snoop10StructuredState {
+  thunderclap: Snoop10Value;
+  systemicSymptoms: Snoop10Value;
+  persistentNeurologicalDeficits: Snoop10Value;
+  positionalImpact: Snoop10Value;
+  valsalvaExertionalTrigger: Snoop10Value;
+  jawClaudication: Snoop10Value;
+  olderOnsetAge: Snoop10Value;
+  motorAura: Snoop10Value;
+}
+
+export interface NormalizedClinicalState {
+  aura: 'YES' | 'NO' | 'UNKNOWN';
+  snoop10: Snoop10StructuredState;
+  thunderclap: Snoop10Value;
+  systemicSymptoms: Snoop10Value;
+  persistentNeurologicalDeficit: Snoop10Value;
+  positionalTrigger: Snoop10Value;
+  valsalvaTrigger: Snoop10Value;
+  jawClaudication: Snoop10Value;
+  olderOnsetAge: Snoop10Value;
+  motorAura: Snoop10Value;
+  headacheFrequency?: string | number;
+  severityVAS?: string | number;
+  attackDuration?: string;
+}

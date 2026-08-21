@@ -57,7 +57,17 @@ const getAnswerDisplayValue = (question: Question | undefined, answerValue: any,
   }
 
   if (question.type === 'yes-no') {
-      return answerValue === 'yes' ? <>Yes<span dir="rtl" className="block text-right">نعم</span></> : <>No<span dir="rtl" className="block text-right">لا</span></>;
+      const valStr = String(answerValue).toLowerCase();
+      if (valStr === 'yes' || answerValue === true) {
+          return <>Yes<span dir="rtl" className="block text-right">نعم</span></>;
+      }
+      if (valStr === 'no' || answerValue === false) {
+          return <>No<span dir="rtl" className="block text-right">لا</span></>;
+      }
+      if (valStr === 'unknown') {
+          return <>I don’t know / Not sure<span dir="rtl" className="block text-right">لا أعلم / غير متأكد</span></>;
+      }
+      return String(answerValue);
   }
   
   if (question.type === 'menstrual-tracking') {

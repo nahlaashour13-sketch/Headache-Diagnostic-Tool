@@ -231,7 +231,7 @@ const App: React.FC = () => {
   };
 
   const handleFinalSubmit = async (
-    currentFinalAnswers: Answer = { ...answers, ...allAdaptiveAnswers },
+    currentFinalAnswers: Answer = { ...allAdaptiveAnswers, ...answers },
     fuResponse: FollowUpResponse = followUpResponse!, 
     fuAnswers: FollowUpAnswers = followUpAnswers
   ) => {

@@ -1,7 +1,7 @@
 import express from 'express';
 import path from 'path';
 import { GoogleGenAI } from '@google/genai';
-import { evaluateHeadacheAnswers } from './diagnosticEngine';
+import { evaluateHeadacheAnswers, buildNormalizedClinicalState } from './diagnosticEngine';
 import { ICHD3_DIAGNOSTIC_CRITERIA } from './diagnosticCriteria';
 import { FollowUpQuestion, FollowUpResponse, DiagnosticEngineResult } from './types';
 
@@ -160,12 +160,135 @@ const parseJSONResponse = (text: string) => {
 };
 
 /**
- * Strict server-side question validation
+ * Robust Gemini model caller with exponential backoff and model fallbacks
+ */
+async function generateGeminiContentWithRetry(prompt: string, options?: { temperature?: number }): Promise<string> {
+  const modelsToTry = ['gemini-3.7-flash', 'gemini-flash-latest', 'gemini-3.1-flash-lite'];
+  const maxRetriesPerModel = 2;
+  const ai = getGeminiClient();
+  let lastError: any = null;
+
+  for (const model of modelsToTry) {
+    for (let attempt = 0; attempt <= maxRetriesPerModel; attempt++) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: prompt,
+          config: {
+            responseMimeType: 'application/json',
+            temperature: options?.temperature ?? 0.2,
+          },
+        });
+        if (response.text) {
+          return response.text;
+        }
+      } catch (err: any) {
+        lastError = err;
+        console.warn(`[Gemini API] Error calling model ${model} (attempt ${attempt + 1}/${maxRetriesPerModel + 1}):`, err?.message || err);
+        const isTransient = err?.status === 'UNAVAILABLE' || err?.code === 503 || err?.code === 429 || err?.status === 503 || String(err?.message || '').includes('503') || String(err?.message || '').includes('high demand') || String(err?.message || '').includes('RESOURCE_EXHAUSTED');
+        if (isTransient && attempt < maxRetriesPerModel) {
+          const delayMs = (attempt + 1) * 1000;
+          await new Promise(resolve => setTimeout(resolve, delayMs));
+        } else {
+          break; // Try next fallback model
+        }
+      }
+    }
+  }
+
+  throw lastError || new Error('All Gemini models and retries failed');
+}
+
+/**
+ * Strict helper to determine if a variable has already been resolved with an explicit answer
+ */
+function isVariableResolved(answers: Record<string, any> | undefined, key: string): boolean {
+  if (!answers || !(key in answers)) return false;
+  const val = answers[key];
+  if (val === undefined || val === null) return false;
+  if (typeof val === 'string' && val.trim() === '') return false;
+  if (Array.isArray(val) && val.length === 0) return false;
+  return true;
+}
+
+/**
+ * Deterministic clinical fallback report builder when Gemini service is unavailable
+ */
+function generateDeterministicClinicalReport(engineResult: DiagnosticEngineResult, canonicalFinalAnswers: any) {
+  const primary = engineResult.primaryCandidates[0];
+  const primaryName = primary ? primary.diagnosisName : 'Headache Disorder Under Clinical Investigation';
+  const differentials = engineResult.primaryCandidates.slice(1).map(c => c.diagnosisName).join(', ');
+  const potentialDiagnosis = differentials ? `${primaryName} (Differential: ${differentials})` : primaryName;
+  const confidence = primary && primary.overallStatus === 'fulfilled' ? 'High' : (primary && primary.overallStatus === 'partial' ? 'Medium' : 'Low');
+
+  const confirmedPos = engineResult.redFlags.filter(r => r.status === 'present');
+  const confirmedNeg = engineResult.redFlags.filter(r => r.status === 'absent');
+  const unknownFlags = engineResult.redFlags.filter(r => r.status === 'unknown');
+
+  const normalized = buildNormalizedClinicalState(canonicalFinalAnswers);
+
+  const auraStatusText = normalized.aura === 'YES'
+    ? 'Patient reports transient aura-like symptoms preceding or accompanying headaches.'
+    : (normalized.aura === 'NO'
+      ? 'Patient explicitly denies experiencing aura symptoms (Aura: Negative / No).'
+      : 'Patient-reported aura status is Unknown / Unresolved.');
+
+  const redFlagStatusText = confirmedPos.length > 0
+    ? `Alert: Confirmed clinical red flags identified (${confirmedPos.map(f => f.category).join(', ')}). Immediate evaluation is indicated.`
+    : (unknownFlags.length > 0
+      ? 'Red-flag screening is incomplete; some secondary red-flag items remain unresolved.'
+      : 'Red-flag screening: No positive red flags identified among evaluated criteria.');
+
+  const interpretation = `ICHD-3 Comprehensive Clinical Evaluation:
+Primary Diagnostic Category: ${primaryName}
+Diagnostic Confidence: ${confidence}
+
+Clinical Profile & Phenotype:
+- Aura Status: ${auraStatusText}
+- Red-Flag Assessment: ${redFlagStatusText}
+- Systemic Symptoms: ${normalized.systemicSymptoms === 'NO' ? 'Negative' : normalized.systemicSymptoms}
+- Neurological Deficits: ${normalized.persistentNeurologicalDeficit === 'NO' ? 'Negative' : normalized.persistentNeurologicalDeficit}
+- Thunderclap Onset: ${normalized.thunderclap === 'NO' ? 'Negative' : normalized.thunderclap}
+- Positional Pattern: ${normalized.positionalTrigger === 'NO' ? 'Negative' : normalized.positionalTrigger}
+- Frequency: ${normalized.headacheFrequency || 0} days/month
+- Typical Intensity: ${normalized.severityVAS || 0}/10 VAS
+
+Diagnostic Criteria Analysis:
+${primary ? primary.criteria.map(c => `* ${c.code}: ${c.status === 'fulfilled' ? 'Fulfilled' : (c.status === 'not_fulfilled' ? 'Not Fulfilled' : 'Uncertain')} - ${c.evidence?.en || ''}`).join('\n') : 'Clinical criteria evaluated based on ICHD-3 definitions.'}
+
+${differentials ? `Differential Considerations: ${differentials}` : ''}`;
+
+  const recommendations = confirmedPos.length > 0
+    ? 'Prompt specialist medical or neurological evaluation is urgently advised to exclude secondary headache etiologies.'
+    : '1. Maintain a detailed headache diary to record frequency, duration, severity, and triggers.\n2. Review acute abortive options with your physician to optimize headache relief.\n3. Consider preventive therapy evaluation if headache frequency exceeds 4 days per month.\n4. Avoid frequent use of acute combination analgesics or triptans to minimize medication overuse risk.';
+
+  return {
+    interpretation,
+    potentialDiagnosis,
+    confidence,
+    recommendations,
+    redFlagsFound: [],
+    redFlagsStructured: {
+      confirmedPositive: confirmedPos,
+      confirmedNegative: confirmedNeg,
+      unresolvedUnknown: unknownFlags
+    },
+    scaleSummaries: {
+      MIDAS: `Frequency: ${canonicalFinalAnswers.headache_frequency || 0} headache days/month`,
+      HIT6: `Typical Severity: ${canonicalFinalAnswers.severity_vas || 0}/10 VAS`,
+      BDI_BAI_Screening: 'Baseline functional screening recorded'
+    }
+  };
+}
+
+/**
+ * Strict server-side question validation with Answer Precedence & Variable Locking
  */
 function validateQuestion(
   q: any,
   candidateSummaries: any[],
-  excludedKeys: string[]
+  excludedKeys: string[],
+  answers: Record<string, any>
 ): boolean {
   if (!q || typeof q !== 'object') return false;
 
@@ -235,25 +358,47 @@ function validateQuestion(
   }
 
   // J) mappedAnswerKey MUST be in controlled allowlist
-  if (!q.mappedAnswerKey || typeof q.mappedAnswerKey !== 'string') return false;
-  const allowedMeta = ALLOWED_MAPPED_ANSWER_KEYS[q.mappedAnswerKey];
+  const targetKey = q.mappedAnswerKey || q.targetVariable;
+  if (!targetKey || typeof targetKey !== 'string') return false;
+  const allowedMeta = ALLOWED_MAPPED_ANSWER_KEYS[targetKey];
   if (!allowedMeta) return false; // Reject invented keys
 
   // Ensure mapped key matches target diagnosis and criterion
   if (!q.targetDiagnosisIds.includes(allowedMeta.diagnosisId)) return false;
   if (!q.targetCriterionIds.includes(allowedMeta.criterionId)) return false;
 
-  // K) Duplicate question protection: mapped key or id must not be in excludedKeys
-  if (excludedKeys.includes(q.mappedAnswerKey) || excludedKeys.includes(q.id)) return false;
+  // K) Variable Locking: If target variable or question id is already resolved in answers, reject
+  if (isVariableResolved(answers, targetKey) || isVariableResolved(answers, q.id)) return false;
+
+  // L) Excluded keys check
+  if (excludedKeys.includes(targetKey) || excludedKeys.includes(q.id)) return false;
+
+  // M) Aura Lock Check: If aura is denied, reject any aura questions
+  const rawAura = answers.has_aura !== undefined ? String(answers.has_aura).toLowerCase() : '';
+  const isAuraNo = rawAura === 'no' || rawAura === 'false' || rawAura === 'none' || answers.has_aura === false;
+  if (isAuraNo && (targetKey.startsWith('aura') || targetKey.includes('aura') || q.targetDiagnosisIds.includes('1.2') || q.targetCriterionIds.some((tc: string) => tc.startsWith('1.2')))) {
+    return false;
+  }
 
   return true;
 }
 
-function getFallbackQuestion(candidateSummaries: any[], alreadyAsked: string[]): FollowUpQuestion | null {
+/**
+ * Deterministic fallback follow-up questions respecting lock rules
+ */
+function getFallbackQuestion(
+  candidateSummaries: any[], 
+  excludedKeys: string[], 
+  answers: Record<string, any>
+): FollowUpQuestion | null {
+  const rawAura = answers.has_aura !== undefined ? String(answers.has_aura).toLowerCase() : '';
+  const isAuraNo = rawAura === 'no' || rawAura === 'false' || rawAura === 'none' || answers.has_aura === false;
+
   for (const candidate of candidateSummaries) {
     for (const crit of candidate.unresolvedCriteria) {
       const cId = crit.criterionId;
-      if (cId === '1.1_criterion_A' && !alreadyAsked.includes('lifetime_headache_attacks')) {
+
+      if (cId === '1.1_criterion_A' && !isVariableResolved(answers, 'lifetime_headache_attacks') && !excludedKeys.includes('lifetime_headache_attacks')) {
         return {
           id: 'adaptive_fallback_lifetime_attacks',
           question: {
@@ -269,10 +414,11 @@ function getFallbackQuestion(candidateSummaries: any[], alreadyAsked: string[]):
           targetDiagnosisIds: ['1.1'],
           targetCriterionIds: ['1.1_criterion_A'],
           mappedAnswerKey: 'lifetime_headache_attacks',
-          rationale: 'Fallback for 1.1 Criterion A (requires >=5 lifetime attacks)'
+          rationale: 'Assessing ICHD-3 1.1 Criterion A requiring at least 5 lifetime attacks'
         };
       }
-      if (cId === '1.1_criterion_B' && !alreadyAsked.includes('duration')) {
+
+      if (cId === '1.1_criterion_B' && !isVariableResolved(answers, 'duration') && !excludedKeys.includes('duration')) {
         return {
           id: 'adaptive_fallback_duration',
           question: {
@@ -290,10 +436,11 @@ function getFallbackQuestion(candidateSummaries: any[], alreadyAsked: string[]):
           targetDiagnosisIds: ['1.1'],
           targetCriterionIds: ['1.1_criterion_B'],
           mappedAnswerKey: 'duration',
-          rationale: 'Fallback for 1.1 Criterion B (untreated duration 4-72 hours)'
+          rationale: 'Assessing ICHD-3 1.1 Criterion B (untreated duration 4-72 hours)'
         };
       }
-      if (cId === '1.1_criterion_C' && !alreadyAsked.includes('aggravation_activity')) {
+
+      if (cId === '1.1_criterion_C' && !isVariableResolved(answers, 'aggravation_activity') && !excludedKeys.includes('aggravation_activity')) {
         return {
           id: 'adaptive_fallback_aggravation',
           question: {
@@ -309,10 +456,12 @@ function getFallbackQuestion(candidateSummaries: any[], alreadyAsked: string[]):
           targetDiagnosisIds: ['1.1'],
           targetCriterionIds: ['1.1_criterion_C'],
           mappedAnswerKey: 'aggravation_activity',
-          rationale: 'Fallback for 1.1 Criterion C feature 4'
+          rationale: 'Assessing ICHD-3 1.1 Criterion C feature (aggravation by routine physical activity)'
         };
       }
-      if (cId === '1.2_criterion_A' && !alreadyAsked.includes('lifetime_aura_attacks')) {
+
+      // Aura question only if NOT auraDenied and aura is NOT explicitly NO and lifetime_aura_attacks not resolved
+      if (cId === '1.2_criterion_A' && !isAuraNo && !isVariableResolved(answers, 'lifetime_aura_attacks') && !excludedKeys.includes('lifetime_aura_attacks')) {
         return {
           id: 'adaptive_fallback_lifetime_aura',
           question: {
@@ -328,12 +477,87 @@ function getFallbackQuestion(candidateSummaries: any[], alreadyAsked: string[]):
           targetDiagnosisIds: ['1.2'],
           targetCriterionIds: ['1.2_criterion_A'],
           mappedAnswerKey: 'lifetime_aura_attacks',
-          rationale: 'Fallback for 1.2 Criterion A (requires >=2 aura attacks)'
+          rationale: 'Assessing ICHD-3 1.2 Criterion A (requires >=2 aura attacks)'
         };
       }
     }
   }
   return null;
+}
+
+/**
+ * Build precise bilingual context strictly matched to the questions being returned
+ */
+function buildFollowUpContext(questions: FollowUpQuestion[]): { en: string; ar: string } {
+  if (!questions || questions.length === 0) {
+    return {
+      en: "No additional discriminatory follow-up questions needed.",
+      ar: "لا تلزم أسئلة متابعة تفريقية إضافية."
+    };
+  }
+
+  const firstQ = questions[0];
+  const targetKey = firstQ.mappedAnswerKey || firstQ.id;
+
+  if (targetKey === 'lifetime_headache_attacks' || firstQ.targetCriterionIds?.includes('1.1_criterion_A')) {
+    return {
+      en: "To assess ICHD-3 diagnostic criteria regarding lifetime headache attack frequency (Criterion A).",
+      ar: "لتقييم معايير ICHD-3 التشخيصية المتعلقة بعدد نوبات الصداع طوال الحياة (المعيار أ)."
+    };
+  }
+  if (targetKey === 'duration' || firstQ.targetCriterionIds?.includes('1.1_criterion_B')) {
+    return {
+      en: "To evaluate typical untreated headache attack duration (Criterion B).",
+      ar: "لتقييم مدة نوبة الصداع النموذجية بدون علاج (المعيار ب)."
+    };
+  }
+  if (targetKey === 'aggravation_activity' || targetKey === 'location' || targetKey === 'quality' || targetKey === 'severity_vas' || firstQ.targetCriterionIds?.includes('1.1_criterion_C')) {
+    return {
+      en: "To evaluate pain characteristics and physical aggravation features (Criterion C).",
+      ar: "لتقييم خصائص الألم والتفاقم مع النشاط البدني (المعيار ج)."
+    };
+  }
+  if (targetKey === 'nausea_vomiting' || targetKey === 'photophobia_phonophobia' || firstQ.targetCriterionIds?.includes('1.1_criterion_D')) {
+    return {
+      en: "To evaluate associated sensory and gastrointestinal symptoms (Criterion D).",
+      ar: "لتقييم الأعراض المصاحبة الهضمية والحسية (المعيار د)."
+    };
+  }
+  if (targetKey === 'lifetime_aura_attacks' || targetKey === 'has_aura' || firstQ.targetCriterionIds?.includes('1.2_criterion_A')) {
+    return {
+      en: "To evaluate the recurrence of transient neurological aura episodes (Criterion A).",
+      ar: "لتقييم تكرار نوبات الأورة العصبية المؤقتة (المعيار أ)."
+    };
+  }
+  if (targetKey === 'aura_duration' || targetKey === 'aura_headache_timing' || firstQ.targetCriterionIds?.includes('1.2_criterion_C')) {
+    return {
+      en: "To evaluate the duration and progression of aura symptoms (Criterion C).",
+      ar: "لتقييم مدة وتطور أعراض الأورة (المعيار ج)."
+    };
+  }
+  if (targetKey === 'aura_visual' || targetKey === 'aura_sensory' || targetKey === 'aura_speech' || targetKey === 'aura_motor' || firstQ.targetCriterionIds?.includes('1.2_criterion_B')) {
+    return {
+      en: "To characterize specific reversible neurological aura symptoms (Criterion B).",
+      ar: "لتوصيف أعراض الأورة العصبية القابلة للشفاء المحددة (المعيار ب)."
+    };
+  }
+  if (targetKey === 'headache_frequency' || firstQ.targetCriterionIds?.includes('1.3_criterion_A')) {
+    return {
+      en: "To evaluate monthly headache frequency to assess for chronification (Criterion A).",
+      ar: "لتقييم عدد أيام الصداع شهرياً لفحص احتمالية الصداع المزمن (المعيار أ)."
+    };
+  }
+  if (targetKey === 'medication_overuse_freq' || targetKey === 'medication_overuse_rebound' || firstQ.targetCriterionIds?.some(tc => tc.startsWith('8.2'))) {
+    return {
+      en: "To evaluate acute headache medication usage frequency for medication overuse risk assessment.",
+      ar: "لتقييم معدل استخدام مسكنات الصداع الحادة لفحص احتمالية صداع فرط استخدام الأدوية."
+    };
+  }
+
+  return {
+    en: `To evaluate specific diagnostic criteria: ${firstQ.rationale || 'Targeted diagnostic assessment.'}`,
+    ar: `لتقييم المعايير التشخيصية المحددة: ${firstQ.rationale || 'تقييم تشخيصي محدد.'}`
+  };
 }
 
 app.post('/api/generate-follow-up', async (req, res) => {
@@ -484,26 +708,23 @@ Output Format (JSON ONLY):
 }
 `;
 
-    const ai = getGeminiClient();
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.6-flash',
-      contents: prompt,
-      config: {
-        responseMimeType: 'application/json',
-        temperature: 0.2,
-      },
-    });
+    let parsedData: any = {};
+    try {
+      const responseText = await generateGeminiContentWithRetry(prompt, { temperature: 0.2 });
+      parsedData = parseJSONResponse(responseText);
+    } catch (aiErr: any) {
+      console.warn('[Adaptive Engine] Gemini generateContent failed or unavailable. Falling back to deterministic logic:', aiErr?.message || aiErr);
+    }
 
-    const parsedData = parseJSONResponse(response.text || '{}');
     let rawQuestions: FollowUpQuestion[] = Array.isArray(parsedData.questions) ? parsedData.questions : [];
 
     // 6. Strict Server-Side Validation
-    let validatedQuestions = rawQuestions.filter(q => validateQuestion(q, candidateSummaries, excludedKeys));
+    let validatedQuestions = rawQuestions.filter(q => validateQuestion(q, candidateSummaries, excludedKeys, answers));
 
     // 7. Fallback if no valid questions returned from Gemini
     if (validatedQuestions.length === 0) {
-      console.log('[Adaptive Engine] Gemini returned 0 valid questions matching strict rules. Invoking deterministic fallback...');
-      const fallback = getFallbackQuestion(candidateSummaries, excludedKeys);
+      console.log('[Adaptive Engine] Invoking deterministic question fallback...');
+      const fallback = getFallbackQuestion(candidateSummaries, excludedKeys, answers);
       if (fallback) {
         validatedQuestions = [fallback];
       }
@@ -529,10 +750,7 @@ Output Format (JSON ONLY):
     return res.json({
       stop: false,
       adaptiveQuestionCount: adaptiveQuestionCount + finalQuestions.length,
-      context: parsedData.context || {
-        en: "Additional follow-up question to resolve diagnostic criteria.",
-        ar: "سؤال متابعة إضافي لاستيفاء المعايير التشخيصية."
-      },
+      context: buildFollowUpContext(finalQuestions),
       questions: finalQuestions
     });
 
@@ -580,58 +798,34 @@ app.post('/api/analyze-headache', async (req, res) => {
         .join('\n\n');
     }
 
-    // Build Structured Questionnaire Source-of-Truth summary
-    const rawHasAura = canonicalFinalAnswers.has_aura !== undefined ? String(canonicalFinalAnswers.has_aura).toLowerCase() : undefined;
-    const auraStatusStr = (rawHasAura === 'yes' || rawHasAura === 'true')
+    // Build Normalized Structured Clinical State & SNOOP10 Source-of-Truth dynamically from engineResult.redFlags
+    const normalizedClinicalState = buildNormalizedClinicalState(canonicalFinalAnswers);
+    const confirmedPositiveRedFlags = engineResult.redFlags.filter(r => r.status === 'present');
+    const confirmedNegativeRedFlags = engineResult.redFlags.filter(r => r.status === 'absent');
+    const unresolvedUnknownRedFlags = engineResult.redFlags.filter(r => r.status === 'unknown');
+
+    const snoop10StateLines = engineResult.redFlags.map(rf => {
+      const statusLabel = rf.status === 'present' 
+        ? 'YES (Confirmed Positive Red Flag)' 
+        : (rf.status === 'absent' 
+          ? 'NO (Confirmed Negative)' 
+          : 'UNKNOWN / Unresolved');
+      return `- ${rf.category}: ${statusLabel} — ${rf.rationale.en}`;
+    }).join('\n');
+
+    const auraStatusStr = normalizedClinicalState.aura === 'YES'
       ? 'YES (Patient reports experiencing temporary neurological aura symptoms)'
-      : ((rawHasAura === 'no' || rawHasAura === 'false' || rawHasAura === 'none')
+      : (normalizedClinicalState.aura === 'NO'
         ? 'NO (Patient explicitly denies experiencing aura symptoms)'
         : 'UNKNOWN (Patient answered Unknown / Not sure)');
-
-    const thunderclapVal = String(canonicalFinalAnswers.thunderclap_onset || '').toLowerCase();
-    const thunderclapStr = thunderclapVal === 'yes' ? 'YES (Confirmed Positive Red Flag: Instant peak onset)' :
-      (thunderclapVal === 'no' ? 'NO (Confirmed Negative: Denies instant peak onset)' : 'UNKNOWN / Unresolved');
-
-    const systemicVal = String(canonicalFinalAnswers.red_flag_systemic_symptoms || '').toLowerCase();
-    const systemicStr = systemicVal === 'yes' ? 'YES (Confirmed Positive Red Flag: Fever, weight loss, malignancy/immunosuppression)' :
-      (systemicVal === 'no' ? 'NO (Confirmed Negative: Denies fever, weight loss, malignancy, immunosuppression)' : 'UNKNOWN / Unresolved');
-
-    const neuroDeficitVal = String(canonicalFinalAnswers.red_flag_neuro_deficits || '').toLowerCase();
-    const neuroDeficitStr = neuroDeficitVal === 'yes' ? 'YES (Confirmed Positive Red Flag: Persistent focal neurological deficit)' :
-      (neuroDeficitVal === 'no' ? 'NO (Confirmed Negative: Denies persistent focal neurological deficits)' : 'UNKNOWN / Unresolved');
-
-    const positionalVal = String(canonicalFinalAnswers.positional_headache_pattern || '').toLowerCase();
-    const positionalStr = positionalVal === 'low_pressure_pattern' ? 'YES - Low CSF Pressure Pattern (Confirmed Positive Red Flag)' :
-      (positionalVal === 'high_pressure_pattern' ? 'YES - High Intracranial Pressure Pattern (Confirmed Positive Red Flag)' :
-      (positionalVal === 'none' || positionalVal === 'cervicogenic_pattern' ? 'NO (Confirmed Negative: No orthostatic or high pressure pattern)' : 'UNKNOWN / Unresolved'));
-
-    const valsalvaVal = String(canonicalFinalAnswers.valsalva_cough_trigger || '').toLowerCase();
-    const valsalvaStr = valsalvaVal === 'yes' ? 'YES (Confirmed Positive Red Flag: Triggered by cough, sneezing, Valsalva)' :
-      (valsalvaVal === 'no' ? 'NO (Confirmed Negative: Denies cough/straining/Valsalva triggers)' : 'UNKNOWN / Unresolved');
-
-    const ageNum = canonicalFinalAnswers.age !== undefined && canonicalFinalAnswers.age !== null ? Number(canonicalFinalAnswers.age) : undefined;
-    const rawJaw = String(canonicalFinalAnswers.red_flag_jaw_claudication || '').toLowerCase();
-    const jawStr = rawJaw === 'yes' ? 'YES (Confirmed Positive Red Flag: Jaw claudication / scalp tenderness)' :
-      (ageNum !== undefined && ageNum <= 50 ? 'NO / Not Applicable (Age <= 50, Confirmed Negative)' :
-      (rawJaw === 'no' ? 'NO (Confirmed Negative: Denies jaw claudication / scalp tenderness)' : 'UNKNOWN / Unresolved'));
-
-    const onsetAgeNum = canonicalFinalAnswers.headache_onset_age !== undefined && canonicalFinalAnswers.headache_onset_age !== null ? Number(canonicalFinalAnswers.headache_onset_age) : undefined;
-    const olderOnsetStr = (ageNum !== undefined && onsetAgeNum !== undefined && ageNum >= 50 && onsetAgeNum >= 50) ? 'YES (Confirmed Positive Red Flag: Onset >=50)' :
-      ((ageNum !== undefined && ageNum < 50) || (onsetAgeNum !== undefined && onsetAgeNum < 50) ? 'NO (Confirmed Negative)' : 'UNKNOWN / Unresolved');
 
     const structuredSourceOfTruth = `
 ================================================================================
 STRUCTURED QUESTIONNAIRE CLINICAL DATA — SOURCE OF TRUTH (MANDATORY & UNALTERABLE)
-Use these structured values exactly as provided. Do not infer, reinterpret, or replace them.
+The normalized structured clinical state is the ONLY source of truth. Treat the structured SNOOP10 state as authoritative. Do not infer, reinterpret, or replace an explicit YES, NO, or UNKNOWN value.
 ================================================================================
 - General Neurological Aura (has_aura): ${auraStatusStr}
-- Thunderclap / Instant Peak Onset (thunderclap_onset): ${thunderclapStr}
-- Systemic Symptoms / Malignancy (red_flag_systemic_symptoms): ${systemicStr}
-- Persistent Neurological Deficits (red_flag_neuro_deficits): ${neuroDeficitStr}
-- Positional Headache Pattern (positional_headache_pattern): ${positionalStr}
-- Valsalva / Cough / Exertion Trigger (valsalva_cough_trigger): ${valsalvaStr}
-- Giant Cell Arteritis / Jaw Claudication (red_flag_jaw_claudication): ${jawStr}
-- Older Age of Onset >50 (headache_onset_age): ${olderOnsetStr}
+${snoop10StateLines}
 ================================================================================
 `;
 
@@ -644,16 +838,16 @@ Use these structured values exactly as provided. Do not infer, reinterpret, or r
         totalCriteria: c.totalCriteriaCount
       })),
       redFlags: {
-        confirmedPositive: engineResult.redFlags.filter(r => r.status === 'present').map(r => ({
+        confirmedPositive: confirmedPositiveRedFlags.map(r => ({
           category: r.category,
           severity: r.severity,
           rationale: r.rationale.en
         })),
-        confirmedNegative: engineResult.redFlags.filter(r => r.status === 'absent').map(r => ({
+        confirmedNegative: confirmedNegativeRedFlags.map(r => ({
           category: r.category,
           rationale: r.rationale.en
         })),
-        unresolvedUnknown: engineResult.redFlags.filter(r => r.status === 'unknown').map(r => ({
+        unresolvedUnknown: unresolvedUnknownRedFlags.map(r => ({
           category: r.category,
           rationale: r.rationale.en
         }))
@@ -682,25 +876,27 @@ Use these structured values exactly as provided. Do not infer, reinterpret, or r
          - The structured questionnaire answers and deterministic clinical engine are the ONLY authoritative sources for criterion status and red flag status.
          - Strict Hierarchy: (1) Structured questionnaire answers (Source of Truth), (2) Deterministic diagnostic engine results, (3) AI-generated explanation.
          - The AI must NEVER override, reinterpret, or alter a structured questionnaire answer.
-         - If the structured answer is Yes → treat as Yes.
-         - If the structured answer is No → treat as No.
-         - If the structured answer is Unknown → treat as Unknown.
-         - Do not infer a different value from narrative context or other questions.
+         - The structured SNOOP10 state is authoritative. Do not infer, reinterpret, or replace an explicit YES, NO, or UNKNOWN value.
+         - If the structured answer is Yes → treat as Yes (Positive).
+         - If the structured answer is No → treat as No (Confirmed Negative).
+         - If the structured answer is Unknown → treat as Unknown (Unresolved).
+         - Do not describe an explicit NO value as unknown.
+         - Do not describe an explicit YES value as unknown.
+         - Do not describe an UNKNOWN value as NO or YES.
+         - An explicit NO must NEVER be displayed or reported as UNKNOWN. UNKNOWN must NEVER be converted to NO or YES.
+         - The AI must not convert explicit NO answers into UNKNOWN merely because the overall diagnosis remains uncertain. Diagnostic uncertainty is separate from the individual red-flag answer state.
 
       2. GENERAL AURA CONSISTENCY RULES:
-         - General Aura (has_aura) structured value is: "${rawHasAura}".
-         - If Aura is "no": You MUST report that the patient explicitly denies experiencing aura symptoms (Aura: Negative / No). You must NOT report aura as Unknown or present.
-         - If Aura is "unknown": You MUST report that patient-reported aura status is Unknown / Unresolved.
-         - If Aura is "yes": You MUST report that patient reports experiencing aura symptoms.
-         - If Aura is "yes", but specific aura characteristics are incomplete, uncaptured, or Unknown, do NOT describe the aura as a confirmed typical neurological aura. Instead report that patient-reported aura symptoms are present but phenomenology requires detailed characterization.
+         - General Aura (has_aura) structured value is: "${normalizedClinicalState.aura}".
+         - If Aura is "NO": You MUST report that the patient explicitly denies experiencing aura symptoms (Aura: Negative / No). You must NOT report aura as Unknown or present.
+         - If Aura is "UNKNOWN": You MUST report that patient-reported aura status is Unknown / Unresolved.
+         - If Aura is "YES": You MUST report that patient reports experiencing aura symptoms.
+         - If Aura is "YES", but specific aura characteristics are incomplete, uncaptured, or Unknown, do NOT describe the aura as a confirmed typical neurological aura. Instead report that patient-reported aura symptoms are present but phenomenology requires detailed characterization.
          - Do NOT invent or infer visual aura, sensory aura, speech/language aura, motor aura, typical aura duration, gradual spread/evolution, or timing relative to headache unless explicitly supported by patient answers.
 
-      3. RED-FLAG CONSISTENCY RULES:
-         - Systemic Symptoms: Must match structured value (${systemicStr}). If No → report as Confirmed Negative / No. Do NOT report as Unknown.
-         - Neurological Deficits: Must match structured value (${neuroDeficitStr}). If No → report as Confirmed Negative / No. Do NOT report as Unknown.
-         - Valsalva / Cough Trigger: Must match structured value (${valsalvaStr}). If No → report as Confirmed Negative / No. Do NOT report as Unknown.
-         - Positional Impact: Must match structured value (${positionalStr}). If No → report as Confirmed Negative / No.
-         - Thunderclap: Must match structured value (${thunderclapStr}). If No → report as Confirmed Negative / No.
+      3. SNOOP10 RED-FLAG CONSISTENCY RULES:
+         - SNOOP10 red flag evaluation must 100% match the structured deterministic state:
+${engineResult.redFlags.map(rf => `         * ${rf.category}: ${rf.status === 'present' ? 'Confirmed Positive' : (rf.status === 'absent' ? 'Confirmed Negative' : 'Unresolved / Unknown')}`).join('\n')}
          - In the SNOOP10 Secondary Red Flag Audit and redFlagsFound array: List ONLY confirmed positive items under active red flag alerts. Confirmed negative items MUST be listed under Confirmed Negative Red Flags, NEVER as Unknown or Active alerts.
 
       4. EXPLAINABILITY & TRACEABILITY:
@@ -742,23 +938,16 @@ Use these structured values exactly as provided. Do not infer, reinterpret, or r
       }
     `;
 
-    const ai = getGeminiClient();
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.6-flash',
-      contents: prompt,
-      config: {
-        responseMimeType: 'application/json',
-        temperature: 0.2,
-      },
-    });
-
-    const parsedData = parseJSONResponse(response.text || '{}');
+    let parsedData: any = null;
+    try {
+      const responseText = await generateGeminiContentWithRetry(prompt, { temperature: 0.2 });
+      parsedData = parseJSONResponse(responseText);
+    } catch (aiErr: any) {
+      console.warn('[Clinical Analysis] Gemini generateContent failed or unavailable after retries. Generating deterministic clinical report fallback:', aiErr?.message || aiErr);
+      parsedData = generateDeterministicClinicalReport(engineResult, canonicalFinalAnswers);
+    }
 
     // Deterministic Post-Generation Consistency Enforcement (Hierarchy: Structured Answers > Engine > AI)
-    const confirmedPositiveRedFlags = engineResult.redFlags.filter(r => r.status === 'present');
-    const confirmedNegativeRedFlags = engineResult.redFlags.filter(r => r.status === 'absent');
-    const unresolvedUnknownRedFlags = engineResult.redFlags.filter(r => r.status === 'unknown');
-
     parsedData.redFlagsStructured = {
       confirmedPositive: confirmedPositiveRedFlags,
       confirmedNegative: confirmedNegativeRedFlags,
@@ -783,37 +972,6 @@ Use these structured values exactly as provided. Do not infer, reinterpret, or r
       });
     }
     parsedData.redFlagsFound = deterministicRedFlagStrings;
-
-    // Consistency check on AI interpretation narrative
-    if (typeof parsedData.interpretation === 'string') {
-      let interp = parsedData.interpretation;
-
-      // Enforce Aura consistency
-      if (rawHasAura === 'no' || rawHasAura === 'false' || rawHasAura === 'none') {
-        interp = interp.replace(/patient-reported aura status is unknown/gi, 'patient-reported aura status is negative (patient explicitly denies aura)');
-        interp = interp.replace(/aura status is unknown/gi, 'patient explicitly denies aura symptoms (Aura: No)');
-        interp = interp.replace(/aura symptoms remain unknown/gi, 'patient explicitly denies aura symptoms');
-      } else if (rawHasAura === 'unknown') {
-        interp = interp.replace(/patient denies aura/gi, 'patient reports aura status as unknown / not sure');
-        interp = interp.replace(/aura is absent/gi, 'aura status is unknown / unresolved');
-      }
-
-      // Enforce Red Flags consistency
-      if (systemicVal === 'no' || systemicVal === 'false') {
-        interp = interp.replace(/systemic symptoms (?:are|remain|status is) unknown/gi, 'systemic symptoms are confirmed negative (no fever, weight loss, or cancer history)');
-      }
-      if (neuroDeficitVal === 'no' || neuroDeficitVal === 'false') {
-        interp = interp.replace(/neurological deficits (?:are|remain|status is) unknown/gi, 'persistent neurological deficits are confirmed negative');
-      }
-      if (valsalvaVal === 'no' || valsalvaVal === 'false') {
-        interp = interp.replace(/valsalva(?:.*?)trigger (?:is|remains|status is) unknown/gi, 'Valsalva and exertional triggers are confirmed negative');
-      }
-      if (positionalVal === 'none' || positionalVal === 'cervicogenic_pattern') {
-        interp = interp.replace(/positional (?:headache|pattern|impact) (?:is|remains|status is) unknown/gi, 'positional pattern is confirmed negative');
-      }
-
-      parsedData.interpretation = interp;
-    }
 
     res.json(parsedData);
   } catch (error: any) {

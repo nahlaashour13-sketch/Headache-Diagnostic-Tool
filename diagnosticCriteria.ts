@@ -85,6 +85,62 @@ export const ICHD3_DIAGNOSTIC_CRITERIA: Record<string, ICHD3DiagnosisDefinition>
       }
     ]
   },
+  '1.5.1': {
+    id: '1.5.1',
+    icd3Code: 'ICHD-3 1.5.1',
+    name: {
+      en: 'Probable migraine without aura',
+      ar: 'الصداع النصفي (الشقيقة) المحتمل بدون أورة'
+    },
+    category: {
+      en: 'Primary Headache - Probable Migraine',
+      ar: 'صداع أولي - الشقيقة المحتملة'
+    },
+    criteria: [
+      {
+        id: '1.5.1_criterion_A',
+        diagnosisId: '1.5.1',
+        code: 'A',
+        icd3Reference: 'ICHD-3 1.5.1 Criterion A',
+        label: {
+          en: 'Attacks fulfilling all but one of criteria A–D for 1.1 Migraine without aura',
+          ar: 'نوبات تستوفي جميع معايير الشقيقة بدون أورة 1.1 (أ-د) باستثناء معيار واحد'
+        },
+        description: {
+          en: 'Clinical phenotype satisfies all core features of 1.1 Migraine without aura (duration 4-72h, >=2 pain features, nausea/sensory sensitivity, explicit absence of aura) except minimum number of attacks (<5 attacks).',
+          ar: 'النمط الظاهري السريري يستوفي جميع السمات الأساسية للشقيقة بدون أورة 1.1 (المدة ٤-٧٢ ساعة، صفتان للألم على الأقل، غثيان/حساسية حسية، نفي صريح للأورة) باستثناء الحد الأدنى لعدد النوبات (< ٥ نوبات).'
+        }
+      },
+      {
+        id: '1.5.1_criterion_B',
+        diagnosisId: '1.5.1',
+        code: 'B',
+        icd3Reference: 'ICHD-3 1.5.1 Criterion B',
+        label: {
+          en: 'Not fulfilling ICHD-3 criteria for any other headache disorder',
+          ar: 'عدم استيفاء معايير ICHD-3 لأي اضطراب صداع آخر'
+        },
+        description: {
+          en: 'Does not fulfill criteria for 1.1, 1.2, 1.3, or 8.2.',
+          ar: 'لا يستوفي معايير الشقيقة المؤكدة 1.1 أو 1.2 أو 1.3 أو 8.2.'
+        }
+      },
+      {
+        id: '1.5.1_criterion_C',
+        diagnosisId: '1.5.1',
+        code: 'C',
+        icd3Reference: 'ICHD-3 1.5.1 Criterion C',
+        label: {
+          en: 'Not better accounted for by another ICHD-3 diagnosis',
+          ar: 'لا يمكن تفسيره بشكل أفضل بتشخيص آخر من ICHD-3'
+        },
+        description: {
+          en: 'Secondary causes and red flags evaluated and ruled out.',
+          ar: 'استبعاد أسباب الصداع الثانوي وعلامات الخطر.'
+        }
+      }
+    ]
+  },
   '1.2': {
     id: '1.2',
     icd3Code: 'ICHD-3 1.2',

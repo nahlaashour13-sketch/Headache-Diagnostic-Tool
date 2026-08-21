@@ -973,6 +973,60 @@ ${engineResult.redFlags.map(rf => `         * ${rf.category}: ${rf.status === 'p
     }
     parsedData.redFlagsFound = deterministicRedFlagStrings;
 
+    // -------------------------------------------------------------------------
+    // DETERMINISTIC DIAGNOSTIC CONSISTENCY ENFORCEMENT
+    // (Structured Answers -> Deterministic Engine -> AI Explanation Layer)
+    // -------------------------------------------------------------------------
+    const eval12 = engineResult.evaluations.find(e => e.diagnosisId === '1.2');
+    const crit12A = eval12?.criteria.find(c => c.code === 'A' || c.criterionId === '1.2_criterion_A');
+    const crit12B = eval12?.criteria.find(c => c.code === 'B' || c.criterionId === '1.2_criterion_B');
+    const crit12C = eval12?.criteria.find(c => c.code === 'C' || c.criterionId === '1.2_criterion_C');
+
+    const is12CriterionAFulfilled = crit12A?.status === 'fulfilled';
+    const is12CriterionBFulfilled = crit12B?.status === 'fulfilled';
+    const is12CriterionCFulfilled = crit12C?.status === 'fulfilled';
+    const is12EligibleAsConfirmed = is12CriterionAFulfilled && is12CriterionBFulfilled && is12CriterionCFulfilled && eval12?.overallStatus === 'fulfilled';
+
+    // Build authoritative deterministic diagnosis string ONLY from fulfilledCandidates
+    const fulfilledCandidates = engineResult.evaluations.filter(e => e.overallStatus === 'fulfilled');
+    const partialCandidates = engineResult.evaluations.filter(e => e.overallStatus === 'partial');
+
+    const getDiagName = (evalItem: any) => {
+      if (typeof evalItem.diagnosisName === 'object') {
+        return evalItem.diagnosisName.en || evalItem.diagnosisName.ar || evalItem.icd3Code;
+      }
+      return String(evalItem.diagnosisName || evalItem.icd3Code);
+    };
+
+    let authoritativePotentialDiagnosis: string;
+    if (fulfilledCandidates.length > 0) {
+      const topPrimary = fulfilledCandidates[0];
+      const otherDiffs = fulfilledCandidates.slice(1).map(getDiagName);
+      authoritativePotentialDiagnosis = otherDiffs.length > 0
+        ? `${getDiagName(topPrimary)} (Differential: ${otherDiffs.join(', ')})`
+        : getDiagName(topPrimary);
+    } else {
+      authoritativePotentialDiagnosis = 'Headache Disorder Under Clinical Investigation (Criteria Incomplete)';
+    }
+
+    // Set potentialDiagnosis strictly to the deterministic fulfilled diagnosis
+    parsedData.potentialDiagnosis = authoritativePotentialDiagnosis;
+
+    // If 1.2 was considered or mentioned but not fulfilled, attach audit explanation to interpretation
+    if (!is12EligibleAsConfirmed && crit12C && crit12C.status !== 'fulfilled') {
+      const note = `\n\n[Deterministic ICHD-3 Engine Audit]: ICHD-3 1.2 Migraine with aura Criterion C is ${crit12C.status === 'not_fulfilled' ? 'NOT fulfilled' : 'incomplete/unconfirmed'} (${crit12C.evidence?.en || 'insufficient confirmed Criterion C features'}). While patient-reported aura symptoms are noted descriptively, definitive diagnostic criteria for 1.2 Migraine with aura are not met.`;
+      if (typeof parsedData.interpretation === 'string' && !parsedData.interpretation.includes('[Deterministic ICHD-3 Engine Audit]')) {
+        parsedData.interpretation += note;
+      }
+    }
+
+    // Confidence safeguard: Cannot be 'High' if no diagnosis is fulfilled in deterministic engine
+    if (fulfilledCandidates.length === 0) {
+      if (parsedData.confidence === 'High' || parsedData.confidence === 'high') {
+        parsedData.confidence = partialCandidates.length > 0 ? 'Medium' : 'Low';
+      }
+    }
+
     res.json(parsedData);
   } catch (error: any) {
     console.error('Error analyzing headache data:', error);

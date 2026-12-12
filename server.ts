@@ -215,11 +215,20 @@ function isVariableResolved(answers: Record<string, any> | undefined, key: strin
  * Deterministic clinical fallback report builder when Gemini service is unavailable
  */
 function generateDeterministicClinicalReport(engineResult: DiagnosticEngineResult, canonicalFinalAnswers: any) {
-  const primary = engineResult.primaryCandidates[0];
-  const primaryName = primary ? primary.diagnosisName : 'Headache Disorder Under Clinical Investigation';
-  const differentials = engineResult.primaryCandidates.slice(1).map(c => c.diagnosisName).join(', ');
+  const fulfilledCandidates = engineResult.evaluations.filter(e => e.overallStatus === 'fulfilled');
+  const getDiagName = (evalItem: any) => {
+    if (!evalItem) return '';
+    if (typeof evalItem.diagnosisName === 'object') {
+      return evalItem.diagnosisName.en || evalItem.diagnosisName.ar || evalItem.icd3Code;
+    }
+    return String(evalItem.diagnosisName || evalItem.icd3Code);
+  };
+
+  const primary = fulfilledCandidates[0];
+  const primaryName = primary ? getDiagName(primary) : 'Headache Disorder Under Clinical Investigation (Criteria Incomplete)';
+  const differentials = fulfilledCandidates.slice(1).map(getDiagName).join(', ');
   const potentialDiagnosis = differentials ? `${primaryName} (Differential: ${differentials})` : primaryName;
-  const confidence = primary && primary.overallStatus === 'fulfilled' ? 'High' : (primary && primary.overallStatus === 'partial' ? 'Medium' : 'Low');
+  const confidence = fulfilledCandidates.length > 0 ? 'High' : (engineResult.evaluations.some(e => e.overallStatus === 'partial') ? 'Medium' : 'Low');
 
   const confirmedPos = engineResult.redFlags.filter(r => r.status === 'present');
   const confirmedNeg = engineResult.redFlags.filter(r => r.status === 'absent');
@@ -254,7 +263,7 @@ Clinical Profile & Phenotype:
 - Typical Intensity: ${normalized.severityVAS || 0}/10 VAS
 
 Diagnostic Criteria Analysis:
-${primary ? primary.criteria.map(c => `* ${c.code}: ${c.status === 'fulfilled' ? 'Fulfilled' : (c.status === 'not_fulfilled' ? 'Not Fulfilled' : 'Uncertain')} - ${c.evidence?.en || ''}`).join('\n') : 'Clinical criteria evaluated based on ICHD-3 definitions.'}
+${primary ? primary.criteria.map(c => `* ${c.code}: ${c.status === 'fulfilled' ? 'Fulfilled' : (c.status === 'not_fulfilled' ? 'Not Fulfilled' : 'Uncertain')} - ${c.evidence?.en || ''}`).join('\n') : 'No primary headache diagnostic criteria fully confirmed on current structured responses.'}
 
 ${differentials ? `Differential Considerations: ${differentials}` : ''}`;
 
@@ -829,11 +838,21 @@ ${snoop10StateLines}
 ================================================================================
 `;
 
+    const fulfilledEvals = engineResult.evaluations.filter(e => e.overallStatus === 'fulfilled');
+    const partialOrIncompleteEvals = engineResult.evaluations.filter(e => e.overallStatus !== 'fulfilled');
+
     const deterministicEngineSummary = JSON.stringify({
-      primaryCandidates: engineResult.primaryCandidates.map(c => ({
+      authoritativeFulfilledDiagnoses: fulfilledEvals.map(c => ({
         diagnosisId: c.diagnosisId,
-        diagnosisName: c.diagnosisName,
-        status: c.overallStatus,
+        diagnosisName: typeof c.diagnosisName === 'object' ? (c.diagnosisName.en || c.diagnosisName.ar) : c.diagnosisName,
+        status: 'FULFILLED (ACTIVE CONFIRMED DIAGNOSIS)',
+        fulfilledCount: c.fulfilledCriteriaCount,
+        totalCriteria: c.totalCriteriaCount
+      })),
+      unfulfilledOrIncompleteDiagnoses: partialOrIncompleteEvals.map(c => ({
+        diagnosisId: c.diagnosisId,
+        diagnosisName: typeof c.diagnosisName === 'object' ? (c.diagnosisName.en || c.diagnosisName.ar) : c.diagnosisName,
+        status: `${c.overallStatus.toUpperCase()} (NOT FULFILLED - MUST NOT BE PROMOTED TO DIAGNOSIS)`,
         fulfilledCount: c.fulfilledCriteriaCount,
         totalCriteria: c.totalCriteriaCount
       })),
@@ -854,7 +873,7 @@ ${snoop10StateLines}
       },
       allEvaluations: engineResult.evaluations.map(e => ({
         diagnosisId: e.diagnosisId,
-        diagnosisName: e.diagnosisName,
+        diagnosisName: typeof e.diagnosisName === 'object' ? (e.diagnosisName.en || e.diagnosisName.ar) : e.diagnosisName,
         overallStatus: e.overallStatus,
         criteria: e.criteria.map(c => ({
           code: c.code,
@@ -904,6 +923,14 @@ ${engineResult.redFlags.map(rf => `         * ${rf.category}: ${rf.status === 'p
            * Positive evidence (from confirmed Yes answers)
            * Negative evidence (from confirmed No answers)
            * Unknown / missing evidence (from Unknown answers or uncaptured features)
+
+      5. DETERMINISTIC DIAGNOSTIC CONSISTENCY & ELIGIBILITY GATE:
+         - The deterministic clinical engine's overallStatus is the ONLY authority for diagnosis eligibility.
+         - ONLY diagnoses marked as "fulfilled" in the deterministic clinical engine may appear in "potentialDiagnosis" or be presented as an active, confirmed primary or secondary diagnosis.
+         - Diagnoses with overallStatus === "partial", "unknown", or "not_fulfilled" MUST NOT appear in "potentialDiagnosis" and MUST NOT be presented as active or confirmed diagnoses.
+         - If ICHD-3 1.2 Migraine with aura is partial, unknown, or not_fulfilled (e.g. Criterion C incomplete with <3 confirmed features), "Migraine with aura (1.2)" MUST NOT appear in potentialDiagnosis. You may explain why it is not confirmed and discuss reported aura symptoms descriptively, but you must clearly state that ICHD-3 1.2 is NOT fulfilled.
+         - If NO diagnosis in the deterministic engine has overallStatus === "fulfilled", "potentialDiagnosis" MUST be:
+           "Headache Disorder Under Clinical Investigation (Criteria Incomplete)"
 
       DETERMINISTIC CLINICAL ENGINE EVALUATION (Source of Truth for ICHD-3 Criteria Fulfillment):
       ${deterministicEngineSummary}
